@@ -7,14 +7,30 @@ import ReservationModal from './components/ReservationModal.jsx';
 import SpeechMicButton from './components/SpeechMicButton.jsx';
 import { TRANSLATIONS } from './i18n.js';
 
-const INITIAL_FILTERS = {
-  type: '',
-  price_level: '',
-  max_price: '',
-  people: '',
-  max_distance_km: '',
-  cuisine: ''
-};
+function getDefaultDateTimeLocal() {
+  const d = new Date();
+  d.setSeconds(0, 0);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function toIsoOrUndefined(localDateTime) {
+  if (!localDateTime) return undefined;
+  const d = new Date(localDateTime);
+  return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
+}
+
+function getInitialFilters() {
+  return {
+    type: '',
+    price_level: '',
+    max_price: '',
+    people: '',
+    max_distance_km: '',
+    cuisine: '',
+    date_time: getDefaultDateTimeLocal()
+  };
+}
 
 function PlaceImage({ src, alt, type, t }) {
   const [failed, setFailed] = useState(false);
@@ -95,7 +111,7 @@ export default function App() {
   const [loadingPlaces, setLoadingPlaces] = useState(true);
   const [placesError, setPlacesError] = useState('');
 
-  const [filters, setFilters] = useState(INITIAL_FILTERS);
+  const [filters, setFilters] = useState(getInitialFilters);
   const [coords, setCoords] = useState(null);
   const [geoStatus, setGeoStatus] = useState('');
 
@@ -151,6 +167,7 @@ export default function App() {
     try {
       const queryParams = {
         ...activeFilters,
+        date_time: toIsoOrUndefined(activeFilters.date_time),
         ...(activeCoords ? { lat: activeCoords.lat, lng: activeCoords.lng } : {})
       };
       const data = await fetchPlaces(queryParams);
@@ -213,18 +230,19 @@ export default function App() {
     setAiMessage('');
 
     try {
-      const data = await aiSearch(aiQuery.trim(), coords);
+      const data = await aiSearch(aiQuery.trim(), coords, toIsoOrUndefined(filters.date_time));
       const f = data.filters || {};
 
       skipNextFetchRef.current = true;
-      setFilters({
+      setFilters((prev) => ({
         type: f.type || '',
         price_level: f.price_level || '',
         max_price: f.max_price ? String(f.max_price) : '',
         people: f.people ? String(f.people) : '',
         max_distance_km: f.max_distance_km ? String(f.max_distance_km) : '',
-        cuisine: f.cuisine || ''
-      });
+        cuisine: f.cuisine || '',
+        date_time: prev.date_time
+      }));
       setPlaces(data.places || []);
       setAiMessage(t.aiSearchApplied);
     } catch (err) {
@@ -235,7 +253,7 @@ export default function App() {
   };
 
   const handleResetFilters = () => {
-    setFilters(INITIAL_FILTERS);
+    setFilters(getInitialFilters());
     setAiQuery('');
     setAiMessage('');
     setAiError('');
@@ -445,7 +463,10 @@ export default function App() {
             </section>
 
             {/* AI Reservation Box (with Meze mascot & Fiskalna card) */}
-            <AiReserveBox lang={lang} />
+            <AiReserveBox
+              lang={lang}
+              onReservationCreated={() => loadPlaces(filters, coords)}
+            />
 
             {/* Standard Filters */}
             <section className="sredi-card rounded-2xl p-5 sm:p-6 space-y-4">
@@ -464,7 +485,7 @@ export default function App() {
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {/* Type */}
                 <div>
                   <label className="sredi-label block mb-1.5">{t.filterType}</label>
@@ -543,6 +564,17 @@ export default function App() {
                     value={filters.cuisine}
                     onChange={(e) => setFilters((f) => ({ ...f, cuisine: e.target.value }))}
                     className="sredi-input w-full rounded-xl px-3.5 py-2"
+                  />
+                </div>
+
+                {/* Date & Time for live availability */}
+                <div>
+                  <label className="sredi-label block mb-1.5">{t.filterDateTime}</label>
+                  <input
+                    type="datetime-local"
+                    value={filters.date_time}
+                    onChange={(e) => setFilters((f) => ({ ...f, date_time: e.target.value }))}
+                    className="sredi-input sredi-mkd w-full rounded-xl px-3.5 py-2"
                   />
                 </div>
               </div>
@@ -641,7 +673,14 @@ export default function App() {
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-                  {places.map((place) => (
+                  {places.map((place) => {
+                    const freeSeats =
+                      typeof place.available_capacity === 'number'
+                        ? place.available_capacity
+                        : place.capacity;
+                    const isFull = Boolean(place.is_full || freeSeats <= 0);
+
+                    return (
                     <article
                       key={place.id}
                       className="sredi-card flex flex-col overflow-hidden rounded-2xl transition hover:-translate-y-0.5"
@@ -724,24 +763,39 @@ export default function App() {
                                 {place.avg_price} {t.placePerPerson}
                               </strong>
                             </span>
-                            <span>
-                              {t.placeCapacity}:{' '}
-                              <strong className="sredi-mkd" style={{ color: 'var(--text)' }}>
-                                {place.capacity}
-                              </strong>
-                            </span>
+                            {isFull ? (
+                              <span
+                                className="rounded-full border px-2.5 py-0.5 text-xs font-semibold"
+                                style={{
+                                  backgroundColor: 'rgba(248, 113, 113, 0.14)',
+                                  borderColor: 'rgba(248, 113, 113, 0.5)',
+                                  color: 'var(--text)'
+                                }}
+                              >
+                                {t.placeFull} (0/{place.capacity})
+                              </span>
+                            ) : (
+                              <span>
+                                {t.placeFreeSeats}:{' '}
+                                <strong className="sredi-mkd" style={{ color: 'var(--text)' }}>
+                                  {freeSeats} / {place.capacity}
+                                </strong>
+                              </span>
+                            )}
                           </div>
                           <button
                             type="button"
+                            disabled={isFull}
                             onClick={() => setSelectedPlace(place)}
-                            className="sredi-btn-primary w-full rounded-xl py-2.5 transition"
+                            className="sredi-btn-primary w-full rounded-xl py-2.5 transition disabled:opacity-45 disabled:cursor-not-allowed"
                           >
-                            {t.placeBookManual}
+                            {isFull ? t.placeFull : t.placeBookManual}
                           </button>
                         </div>
                       </div>
                     </article>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </section>
@@ -751,11 +805,13 @@ export default function App() {
 
       <ReservationModal
         place={selectedPlace}
+        initialDateTime={filters.date_time}
         lang={lang}
         onClose={() => setSelectedPlace(null)}
         onSuccess={(reservation) => {
           setManualSuccess(reservation);
           setSelectedPlace(null);
+          loadPlaces(filters, coords);
         }}
       />
     </div>

@@ -24,11 +24,13 @@ CREATE TABLE IF NOT EXISTS reservations (
   people INTEGER NOT NULL CHECK (people > 0),
   name TEXT NOT NULL,
   phone TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'confirmed', 'rejected')),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'confirmed', 'arrived', 'rejected')),
+  rejected_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_places_type ON places(type);
 CREATE INDEX IF NOT EXISTS idx_reservations_place_id ON reservations(place_id);
 CREATE INDEX IF NOT EXISTS idx_reservations_status ON reservations(status);
+CREATE INDEX IF NOT EXISTS idx_reservations_date_time ON reservations(date_time);
 CREATE INDEX IF NOT EXISTS idx_reservations_created_at ON reservations(created_at DESC);

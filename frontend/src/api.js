@@ -27,12 +27,13 @@ export function fetchPlaces(filters = {}) {
   return request(`/api/places${qs ? `?${qs}` : ''}`);
 }
 
-export function aiSearch(query, coords = null) {
+export function aiSearch(query, coords = null, dateTime = null) {
   return request('/api/ai/search', {
     method: 'POST',
     body: JSON.stringify({
       query,
-      ...(coords ? { lat: coords.lat, lng: coords.lng } : {})
+      ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
+      ...(dateTime ? { date_time: dateTime } : {})
     })
   });
 }

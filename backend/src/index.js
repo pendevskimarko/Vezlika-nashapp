@@ -2,7 +2,17 @@ import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import { getSupabase } from './supabase.js';
-import { filterPlaces, findMatchingPlace, normalizePlaceType } from './utils.js';
+import {
+  ACTIVE_CAPACITY_STATUSES,
+  NO_SHOW_GRACE_MS,
+  REJECTED_UNDO_MS,
+  RESERVATION_DURATION_MS,
+  annotatePlacesAvailability,
+  computeOccupiedSeats,
+  filterPlaces,
+  findMatchingPlace,
+  normalizePlaceType
+} from './utils.js';
 import { parseReserveQueryWithLlm, parseSearchQueryWithLlm } from './llm.js';
 
 const app = express();
@@ -10,6 +20,15 @@ const PORT = process.env.PORT || 3001;
 
 app.use(cors());
 app.use(express.json());
+
+const CLEANUP_INTERVAL_MS = 60 * 1000; // run every 1 minute
+let isCleaningReservations = false;
+let warnedMissingRejectedAt = false;
+
+function isMissingRejectedAtColumnError(error) {
+  const msg = String(error?.message || '').toLowerCase();
+  return error?.code === '42703' || (msg.includes('rejected_at') && msg.includes('column'));
+}
 
 async function fetchAllPlaces() {
   const supabase = getSupabase();
@@ -24,6 +43,123 @@ async function fetchAllPlaces() {
   return data || [];
 }
 
+async function fetchActiveReservationsInWindow(targetDateMs, placeId = null) {
+  const supabase = getSupabase();
+  const windowStartIso = new Date(targetDateMs - RESERVATION_DURATION_MS).toISOString();
+  const windowEndIso = new Date(targetDateMs + RESERVATION_DURATION_MS).toISOString();
+
+  let query = supabase
+    .from('reservations')
+    .select('id, place_id, date_time, people, status')
+    .in('status', ACTIVE_CAPACITY_STATUSES)
+    .gt('date_time', windowStartIso)
+    .lt('date_time', windowEndIso);
+
+  if (placeId) {
+    query = query.eq('place_id', placeId);
+  }
+
+  const { data, error } = await query;
+  if (error) {
+    throw new Error(`Грешка при проверка на зафатеност: ${error.message}`);
+  }
+  return data || [];
+}
+
+async function checkPlaceAvailability(place, targetDateMs, requestedPeople = null) {
+  const reservations = await fetchActiveReservationsInWindow(targetDateMs, place.id);
+  const occupied = computeOccupiedSeats(reservations, targetDateMs, Date.now());
+  const available = Math.max(0, place.capacity - occupied);
+  return {
+    occupied,
+    available,
+    isFull: available <= 0,
+    hasEnough: requestedPeople ? available >= requestedPeople : available > 0
+  };
+}
+
+function parseOptionalDateTime(rawValue) {
+  if (!rawValue) return new Date();
+  const parsed = new Date(rawValue);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed;
+}
+
+/**
+ * Background cleanup job:
+ * 1. Delete rejected reservations older than 5 minutes (undo window expired)
+ * 2. Delete pending/confirmed reservations older than 30 minutes past date_time (no-show)
+ * 3. Delete arrived reservations whose 3-hour slot has ended
+ */
+async function cleanupReservations() {
+  if (isCleaningReservations) return;
+  isCleaningReservations = true;
+
+  try {
+    const supabase = getSupabase();
+    const nowMs = Date.now();
+    const rejectedCutoffIso = new Date(nowMs - REJECTED_UNDO_MS).toISOString();
+    const noShowCutoffIso = new Date(nowMs - NO_SHOW_GRACE_MS).toISOString();
+    const expiredArrivedCutoffIso = new Date(nowMs - RESERVATION_DURATION_MS).toISOString();
+
+    // 1. Delete expired rejected reservations (> 5 min since rejection)
+    const { error: rejErr } = await supabase
+      .from('reservations')
+      .delete()
+      .eq('status', 'rejected')
+      .lte('rejected_at', rejectedCutoffIso);
+
+    if (rejErr) {
+      if (isMissingRejectedAtColumnError(rejErr)) {
+        if (!warnedMissingRejectedAt) {
+          warnedMissingRejectedAt = true;
+          console.warn('Warning: column reservations.rejected_at is missing. Run schema migration in Supabase.');
+        }
+        await supabase
+          .from('reservations')
+          .delete()
+          .eq('status', 'rejected')
+          .lte('created_at', rejectedCutoffIso);
+      } else {
+        console.error('Cleanup rejected reservations error:', rejErr.message);
+      }
+    } else {
+      await supabase
+        .from('reservations')
+        .delete()
+        .eq('status', 'rejected')
+        .is('rejected_at', null)
+        .lte('created_at', rejectedCutoffIso);
+    }
+
+    // 2. Delete no-show reservations (not marked 'arrived' within 30 min after date_time)
+    const { error: noShowErr } = await supabase
+      .from('reservations')
+      .delete()
+      .in('status', ['pending', 'confirmed'])
+      .lte('date_time', noShowCutoffIso);
+
+    if (noShowErr) {
+      console.error('Cleanup no-show reservations error:', noShowErr.message);
+    }
+
+    // 3. Delete completed 'arrived' reservations after 3 hours
+    const { error: expiredErr } = await supabase
+      .from('reservations')
+      .delete()
+      .eq('status', 'arrived')
+      .lte('date_time', expiredArrivedCutoffIso);
+
+    if (expiredErr) {
+      console.error('Cleanup expired arrived reservations error:', expiredErr.message);
+    }
+  } catch (err) {
+    console.error('cleanupReservations error:', err);
+  } finally {
+    isCleaningReservations = false;
+  }
+}
+
 // 1. Health check
 app.get('/health', (_req, res) => {
   res.json({
@@ -33,12 +169,26 @@ app.get('/health', (_req, res) => {
   });
 });
 
-// 2. List places with optional filters
+// 2. List places with optional filters + live availability for selected date_time
 app.get('/api/places', async (req, res) => {
   try {
-    const places = await fetchAllPlaces();
-    const filtered = filterPlaces(places, req.query);
-    res.json({ places: filtered });
+    const targetDate = parseOptionalDateTime(req.query.date_time);
+    if (!targetDate) {
+      return res.status(400).json({ error: 'Невалиден формат за датум и време.' });
+    }
+
+    const targetMs = targetDate.getTime();
+    const [places, activeReservations] = await Promise.all([
+      fetchAllPlaces(),
+      fetchActiveReservationsInWindow(targetMs)
+    ]);
+
+    const annotated = annotatePlacesAvailability(places, activeReservations, targetMs);
+    const filtered = filterPlaces(annotated, req.query);
+    res.json({
+      places: filtered,
+      checked_date_time: targetDate.toISOString()
+    });
   } catch (err) {
     console.error('GET /api/places error:', err);
     res.status(500).json({ error: err.message || 'Грешка при вчитување на местата.' });
@@ -81,6 +231,18 @@ app.post('/api/reservations', async (req, res) => {
       });
     }
 
+    const availability = await checkPlaceAvailability(place, parsedDate.getTime(), numPeople);
+    if (availability.isFull) {
+      return res.status(409).json({
+        error: `Локалот ${place.name} е полн за избраното време (0 слободни места). Ве молиме изберете друг термин.`
+      });
+    }
+    if (!availability.hasEnough) {
+      return res.status(409).json({
+        error: `Нема доволно слободни места во ${place.name} за избраното време. Слободни се уште ${availability.available} од вкупно ${place.capacity} места.`
+      });
+    }
+
     const { data: created, error: insertError } = await supabase
       .from('reservations')
       .insert({
@@ -117,7 +279,7 @@ app.get('/api/reservations', async (req, res) => {
     if (req.query.place_id) {
       query = query.eq('place_id', req.query.place_id);
     }
-    if (req.query.status && ['pending', 'confirmed', 'rejected'].includes(req.query.status)) {
+    if (req.query.status && ['pending', 'confirmed', 'arrived', 'rejected'].includes(req.query.status)) {
       query = query.eq('status', req.query.status);
     }
 
@@ -133,25 +295,45 @@ app.get('/api/reservations', async (req, res) => {
   }
 });
 
-// 5. Update reservation status (confirmed / rejected)
+// 5. Update reservation status (pending / confirmed / arrived / rejected)
 app.patch('/api/reservations/:id', async (req, res) => {
   try {
     const { id } = req.params;
     const { status } = req.body || {};
 
-    if (!['confirmed', 'rejected'].includes(status)) {
+    if (!['pending', 'confirmed', 'arrived', 'rejected'].includes(status)) {
       return res.status(400).json({
-        error: 'Статусот мора да биде "confirmed" или "rejected".'
+        error: 'Статусот мора да биде "pending", "confirmed", "arrived" или "rejected".'
       });
     }
 
     const supabase = getSupabase();
-    const { data, error } = await supabase
+    const updatePayload = {
+      status,
+      rejected_at: status === 'rejected' ? new Date().toISOString() : null
+    };
+
+    let { data, error } = await supabase
       .from('reservations')
-      .update({ status })
+      .update(updatePayload)
       .eq('id', id)
       .select('*, places(id, name, type, address)')
       .single();
+
+    if (error && isMissingRejectedAtColumnError(error)) {
+      if (!warnedMissingRejectedAt) {
+        warnedMissingRejectedAt = true;
+        console.warn('Warning: column reservations.rejected_at is missing. Run schema migration in Supabase.');
+      }
+      const fallback = await supabase
+        .from('reservations')
+        .update({ status })
+        .eq('id', id)
+        .select('*, places(id, name, type, address)')
+        .single();
+      data = fallback.data;
+      error = fallback.error;
+    }
 
     if (error || !data) {
       return res.status(404).json({ error: 'Резервацијата не е пронајдена.' });
@@ -166,7 +348,7 @@ app.patch('/api/reservations/:id', async (req, res) => {
 
 // 6. AI Search: natural language -> JSON filters -> matching places
 app.post('/api/ai/search', async (req, res) => {
-  const { query, lat, lng } = req.body || {};
+  const { query, lat, lng, date_time } = req.body || {};
 
   if (!query || !String(query).trim()) {
     return res.status(400).json({
@@ -202,8 +384,14 @@ app.post('/api/ai/search', async (req, res) => {
   }
 
   try {
-    const allPlaces = await fetchAllPlaces();
-    const matchedPlaces = filterPlaces(allPlaces, {
+    const targetDate = parseOptionalDateTime(date_time) || new Date();
+    const targetMs = targetDate.getTime();
+    const [allPlaces, activeReservations] = await Promise.all([
+      fetchAllPlaces(),
+      fetchActiveReservationsInWindow(targetMs)
+    ]);
+    const annotated = annotatePlacesAvailability(allPlaces, activeReservations, targetMs);
+    const matchedPlaces = filterPlaces(annotated, {
       ...parsedFilters,
       lat,
       lng
@@ -211,7 +399,8 @@ app.post('/api/ai/search', async (req, res) => {
 
     res.json({
       filters: parsedFilters,
-      places: matchedPlaces
+      places: matchedPlaces,
+      checked_date_time: targetDate.toISOString()
     });
   } catch (err) {
     console.error('POST /api/ai/search DB error:', err);
@@ -307,6 +496,29 @@ app.post('/api/ai/reserve', async (req, res) => {
     });
   }
 
+  try {
+    const availability = await checkPlaceAvailability(matchedPlace, validDate.getTime(), merged.people);
+    if (availability.isFull) {
+      return res.json({
+        status: 'needs_info',
+        question: `Локалот ${matchedPlace.name} е полн за избраното време (0 слободни места). За кој друг термин да провериме?`,
+        draft: { ...merged, place_name: matchedPlace.name, date_time: null },
+        matched_place: matchedPlace
+      });
+    }
+    if (!availability.hasEnough) {
+      return res.json({
+        status: 'needs_info',
+        question: `Во ${matchedPlace.name} има уште ${availability.available} слободни места за избраното време. Дали сакате за помал број луѓе или друг термин?`,
+        draft: { ...merged, place_name: matchedPlace.name, date_time: null },
+        matched_place: matchedPlace
+      });
+    }
+  } catch (err) {
+    console.error('POST /api/ai/reserve availability check error:', err);
+    return res.status(500).json({ error: err.message || 'Грешка при проверка на слободни места.' });
+  }
+
   return res.json({
     status: 'ready',
     reservation_preview: {
@@ -324,4 +536,6 @@ app.post('/api/ai/reserve', async (req, res) => {
 
 app.listen(PORT, () => {
   console.log(`Skopje Reservations API listening on port ${PORT}`);
+  cleanupReservations();
+  setInterval(cleanupReservations, CLEANUP_INTERVAL_MS);
 });

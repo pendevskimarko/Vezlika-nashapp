@@ -1,5 +1,87 @@
 const EARTH_RADIUS_KM = 6371;
 
+export const RESERVATION_DURATION_MS = 3 * 60 * 60 * 1000; // 3 hours
+export const NO_SHOW_GRACE_MS = 30 * 60 * 1000; // 30 minutes
+export const REJECTED_UNDO_MS = 5 * 60 * 1000; // 5 minutes
+export const ACTIVE_CAPACITY_STATUSES = ['pending', 'confirmed', 'arrived'];
+
+/**
+ * Compute peak occupied seats for a target 3-hour window [targetDateMs, targetDateMs + 3h).
+ * Each active reservation occupies [rStart, rStart + 3h).
+ * Exact boundary (e.g. 12:00-15:00 vs 15:00-18:00) does not overlap.
+ * Pending/confirmed reservations older than 30 min past their start time are treated as expired no-shows.
+ */
+export function computeOccupiedSeats(reservations, targetDateMs, nowMs = Date.now()) {
+  if (!Array.isArray(reservations) || !Number.isFinite(targetDateMs)) {
+    return 0;
+  }
+
+  const targetStart = targetDateMs;
+  const targetEnd = targetDateMs + RESERVATION_DURATION_MS;
+  const events = [];
+
+  for (const r of reservations) {
+    if (!ACTIVE_CAPACITY_STATUSES.includes(r.status)) continue;
+
+    const rStart = new Date(r.date_time).getTime();
+    if (!Number.isFinite(rStart)) continue;
+
+    // Ignore no-shows (> 30 min after scheduled start without 'arrived')
+    if (r.status !== 'arrived' && nowMs > rStart + NO_SHOW_GRACE_MS) {
+      continue;
+    }
+
+    const rEnd = rStart + RESERVATION_DURATION_MS;
+    if (rStart < targetEnd && rEnd > targetStart) {
+      const people = Number(r.people) || 0;
+      if (people <= 0) continue;
+      events.push({ time: Math.max(rStart, targetStart), delta: people });
+      events.push({ time: Math.min(rEnd, targetEnd), delta: -people });
+    }
+  }
+
+  if (events.length === 0) return 0;
+
+  // Process departures (-delta) before arrivals (+delta) on identical timestamps
+  events.sort((a, b) => a.time - b.time || a.delta - b.delta);
+
+  let current = 0;
+  let maxOccupied = 0;
+  for (const ev of events) {
+    current += ev.delta;
+    if (current > maxOccupied) {
+      maxOccupied = current;
+    }
+  }
+
+  return maxOccupied;
+}
+
+/**
+ * Annotate places with occupied_capacity, available_capacity, and is_full for targetDateMs.
+ */
+export function annotatePlacesAvailability(places, reservations, targetDateMs, nowMs = Date.now()) {
+  const byPlace = new Map();
+  for (const r of reservations || []) {
+    if (!byPlace.has(r.place_id)) {
+      byPlace.set(r.place_id, []);
+    }
+    byPlace.get(r.place_id).push(r);
+  }
+
+  return (places || []).map((place) => {
+    const placeReservations = byPlace.get(place.id) || [];
+    const occupied = computeOccupiedSeats(placeReservations, targetDateMs, nowMs);
+    const available = Math.max(0, place.capacity - occupied);
+    return {
+      ...place,
+      occupied_capacity: occupied,
+      available_capacity: available,
+      is_full: available <= 0
+    };
+  });
+}
+
 function toRad(deg) {
   return (deg * Math.PI) / 180;
 }

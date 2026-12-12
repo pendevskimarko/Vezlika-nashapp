@@ -2,6 +2,18 @@ import { useCallback, useEffect, useState } from 'react';
 import { fetchPlaces, fetchReservations, updateReservationStatus } from '../api.js';
 import { TRANSLATIONS } from '../i18n.js';
 
+const REJECTED_UNDO_WINDOW_MS = 5 * 60 * 1000;
+
+function formatRemainingUndo(rejectedAt, nowMs) {
+  if (!rejectedAt) return null;
+  const elapsed = nowMs - new Date(rejectedAt).getTime();
+  const remainingMs = Math.max(0, REJECTED_UNDO_WINDOW_MS - elapsed);
+  const totalSec = Math.ceil(remainingMs / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
 function formatDateTime(iso, lang = 'mk') {
   try {
     return new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'mk-MK', {
@@ -22,6 +34,7 @@ export default function PartnerPage({ lang = 'mk' }) {
   const [loading, setLoading] = useState(true);
   const [updatingId, setUpdatingId] = useState('');
   const [error, setError] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const t = TRANSLATIONS[lang] || TRANSLATIONS.mk;
 
@@ -39,6 +52,14 @@ export default function PartnerPage({ lang = 'mk' }) {
       style: {
         backgroundColor: 'var(--selected-bg)',
         borderColor: 'var(--primary)',
+        color: 'var(--text)'
+      }
+    },
+    arrived: {
+      label: t.statusArrived,
+      style: {
+        backgroundColor: 'rgba(34, 197, 94, 0.16)',
+        borderColor: 'rgba(34, 197, 94, 0.55)',
         color: 'var(--text)'
       }
     },
@@ -78,14 +99,33 @@ export default function PartnerPage({ lang = 'mk' }) {
     loadData();
   }, [loadData]);
 
+  useEffect(() => {
+    const hasRejected = reservations.some((r) => r.status === 'rejected');
+    const tickMs = hasRejected ? 1000 : 30000;
+    const timer = setInterval(() => {
+      setNowMs(Date.now());
+    }, tickMs);
+    return () => clearInterval(timer);
+  }, [reservations]);
+
+  useEffect(() => {
+    const refreshTimer = setInterval(() => {
+      loadData();
+    }, 60000);
+    return () => clearInterval(refreshTimer);
+  }, [loadData]);
+
   const handleStatusChange = async (id, newStatus) => {
     setUpdatingId(id);
     setError('');
     try {
       const { reservation } = await updateReservationStatus(id, newStatus);
-      setReservations((prev) =>
-        prev.map((item) => (item.id === id ? reservation : item))
-      );
+      setReservations((prev) => {
+        if (selectedStatus && reservation.status !== selectedStatus) {
+          return prev.filter((item) => item.id !== id);
+        }
+        return prev.map((item) => (item.id === id ? reservation : item));
+      });
     } catch (err) {
       setError(err.message);
     } finally {
@@ -141,6 +181,7 @@ export default function PartnerPage({ lang = 'mk' }) {
               <option value="">{t.partnerFilterAllStatuses}</option>
               <option value="pending">{t.statusPending}</option>
               <option value="confirmed">{t.statusConfirmed}</option>
+              <option value="arrived">{t.statusArrived}</option>
               <option value="rejected">{t.statusRejected}</option>
             </select>
           </div>
@@ -173,6 +214,10 @@ export default function PartnerPage({ lang = 'mk' }) {
           {reservations.map((r) => {
             const badge = statusMeta[r.status] || statusMeta.pending;
             const isBusy = updatingId === r.id;
+            const undoRemaining =
+              r.status === 'rejected'
+                ? formatRemainingUndo(r.rejected_at || r.created_at, nowMs)
+                : null;
 
             return (
               <div
@@ -190,6 +235,11 @@ export default function PartnerPage({ lang = 'mk' }) {
                     >
                       {badge.label}
                     </span>
+                    {undoRemaining && (
+                      <span className="text-xs sredi-mkd" style={{ color: 'var(--text-2)' }}>
+                        ({t.partnerDeleteIn} {undoRemaining})
+                      </span>
+                    )}
                   </div>
                   <p className="text-sm" style={{ color: 'var(--text)' }}>
                     <strong>{r.name}</strong> · <span className="sredi-mkd">{r.phone}</span> ·{' '}
@@ -202,28 +252,54 @@ export default function PartnerPage({ lang = 'mk' }) {
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2.5 shrink-0">
-                  <button
-                    type="button"
-                    disabled={isBusy || r.status === 'confirmed'}
-                    onClick={() => handleStatusChange(r.id, 'confirmed')}
-                    className="sredi-btn-primary flex-1 sm:flex-none rounded-xl px-4 py-2 disabled:opacity-40 transition"
-                  >
-                    {t.partnerApprove}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isBusy || r.status === 'rejected'}
-                    onClick={() => handleStatusChange(r.id, 'rejected')}
-                    className="sredi-btn flex-1 sm:flex-none rounded-xl border px-4 py-2 disabled:opacity-40 transition"
-                    style={{
-                      backgroundColor: 'rgba(139, 94, 60, 0.14)',
-                      borderColor: 'var(--accent)',
-                      color: 'var(--text)'
-                    }}
-                  >
-                    {t.partnerReject}
-                  </button>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {r.status === 'rejected' ? (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => handleStatusChange(r.id, 'pending')}
+                      className="sredi-btn-secondary flex-1 sm:flex-none rounded-xl px-4 py-2 disabled:opacity-40 transition"
+                    >
+                      {t.partnerUndo}
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        disabled={isBusy || r.status === 'confirmed' || r.status === 'arrived'}
+                        onClick={() => handleStatusChange(r.id, 'confirmed')}
+                        className="sredi-btn-primary flex-1 sm:flex-none rounded-xl px-3.5 py-2 disabled:opacity-40 transition"
+                      >
+                        {t.partnerApprove}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy || r.status === 'arrived'}
+                        onClick={() => handleStatusChange(r.id, 'arrived')}
+                        className="sredi-btn flex-1 sm:flex-none rounded-xl border px-3.5 py-2 disabled:opacity-40 transition"
+                        style={{
+                          backgroundColor: 'rgba(34, 197, 94, 0.14)',
+                          borderColor: 'rgba(34, 197, 94, 0.5)',
+                          color: 'var(--text)'
+                        }}
+                      >
+                        {t.partnerArrive}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleStatusChange(r.id, 'rejected')}
+                        className="sredi-btn flex-1 sm:flex-none rounded-xl border px-3.5 py-2 disabled:opacity-40 transition"
+                        style={{
+                          backgroundColor: 'rgba(139, 94, 60, 0.14)',
+                          borderColor: 'var(--accent)',
+                          color: 'var(--text)'
+                        }}
+                      >
+                        {t.partnerReject}
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             );
