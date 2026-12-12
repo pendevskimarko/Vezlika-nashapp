@@ -1,16 +1,20 @@
 import { useRef, useState } from 'react';
 import { transcribeAudio } from '../api.js';
+import { getLangMeta, getTranslations } from '../i18n.js';
 
-export default function SpeechMicButton({ onTranscript, onError, disabled = false }) {
+export default function SpeechMicButton({ onTranscript, onError, disabled = false, lang = 'mk' }) {
   const [listening, setListening] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const recognitionRef = useRef(null);
   const mediaRecorderRef = useRef(null);
   const chunksRef = useRef([]);
 
+  const t = getTranslations(lang);
+  const { speechLocale } = getLangMeta(lang);
+
   const startWhisperRecording = async () => {
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      onError?.('Вашиот прелистувач не поддржува снимање звук.');
+      onError?.(t.micUnsupported);
       return;
     }
 
@@ -24,7 +28,7 @@ export default function SpeechMicButton({ onTranscript, onError, disabled = fals
       };
 
       recorder.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
+        stream.getTracks().forEach((track) => track.stop());
         const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' });
         setTranscribing(true);
         try {
@@ -41,7 +45,7 @@ export default function SpeechMicButton({ onTranscript, onError, disabled = fals
           if (data.text) {
             onTranscript(data.text);
           } else {
-            onError?.('Не се препозна говор. Обидете се повторно.');
+            onError?.(t.micNoSpeech);
           }
         } catch (err) {
           onError?.(err.message);
@@ -55,7 +59,7 @@ export default function SpeechMicButton({ onTranscript, onError, disabled = fals
       setListening(true);
       onError?.('');
     } catch {
-      onError?.('Немате дозволено пристап до микрофонот.');
+      onError?.(t.micDenied);
     }
   };
 
@@ -80,7 +84,7 @@ export default function SpeechMicButton({ onTranscript, onError, disabled = fals
     }
 
     const recognition = new SpeechRecognition();
-    recognition.lang = 'mk-MK';
+    recognition.lang = speechLocale;
     recognition.interimResults = true;
     recognition.maxAlternatives = 1;
 
@@ -100,9 +104,8 @@ export default function SpeechMicButton({ onTranscript, onError, disabled = fals
     recognition.onerror = (event) => {
       setListening(false);
       if (event.error === 'not-allowed') {
-        onError?.('Немате дозволено пристап до микрофонот.');
+        onError?.(t.micDenied);
       } else if (event.error !== 'aborted') {
-        // Fallback to Vezilka Whisper when browser SpeechRecognition fails for mk-MK
         startWhisperRecording();
       }
     };
@@ -120,22 +123,29 @@ export default function SpeechMicButton({ onTranscript, onError, disabled = fals
       type="button"
       onClick={handleToggle}
       disabled={disabled || transcribing}
-      title={listening ? 'Стопирај снимање' : 'Зборувај на македонски (mk-MK)'}
-      aria-label={listening ? 'Стопирај снимање' : 'Гласовен внес'}
-      className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2.5 text-sm font-medium transition shrink-0 ${
+      title={listening ? t.micStop : t.micSpeak}
+      aria-label={listening ? t.micStop : t.micSpeak}
+      className={`sredi-chip inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2.5 transition shrink-0 disabled:opacity-50 ${
         listening
-          ? 'bg-rose-600 text-white animate-pulse shadow-sm'
-          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-      } disabled:opacity-50`}
+          ? 'bg-rose-700 text-[#F6F1E7] animate-pulse shadow-sm'
+          : 'sredi-btn-secondary'
+      }`}
     >
-      <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <svg
+        className="h-4 w-4"
+        style={{ color: listening ? '#F6F1E7' : 'var(--accent)' }}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+      >
         <path strokeLinecap="round" strokeLinejoin="round" d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
         <path strokeLinecap="round" strokeLinejoin="round" d="M19 10v2a7 7 0 0 1-14 0v-2" />
         <line x1="12" y1="19" x2="12" y2="23" />
         <line x1="8" y1="23" x2="16" y2="23" />
       </svg>
       <span className="hidden sm:inline">
-        {transcribing ? 'Whisper...' : listening ? 'Слушам...' : 'Микрофон'}
+        {transcribing ? 'Whisper...' : listening ? t.micListening : t.micLabel}
       </span>
     </button>
   );

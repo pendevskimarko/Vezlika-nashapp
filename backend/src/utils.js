@@ -40,6 +40,13 @@ export function normalizeText(value) {
     .replace(/š/g, 'sh')
     .replace(/ž/g, 'zh')
     .replace(/đ/g, 'dj')
+    .replace(/ç/g, 'c')
+    .replace(/ë/g, 'e')
+    .replace(/ğ/g, 'g')
+    .replace(/[ıi̇]/g, 'i')
+    .replace(/ö/g, 'o')
+    .replace(/ş/g, 'sh')
+    .replace(/ü/g, 'u')
     .replace(/gj/g, 'g')
     .replace(/kj/g, 'k')
     .replace(/[^a-z0-9\s€]/g, ' ')
@@ -50,17 +57,62 @@ export function normalizeText(value) {
 export function normalizePlaceType(type) {
   if (!type) return null;
   const t = normalizeText(type);
-  if (['restaurant', 'restoran', 'hrana', 'food', 'jadenje'].includes(t)) {
+  if (['restaurant', 'restoran', 'restorant', 'hrana', 'ushqim', 'yemek', 'food', 'jadenje'].includes(t)) {
     return 'restaurant';
   }
-  if (['theater', 'theatre', 'teatar', 'pretstava'].includes(t)) {
+  if (['theater', 'theatre', 'teatar', 'teater', 'tiyatro', 'pretstava', 'shfaqje', 'oyun'].includes(t)) {
     return 'theater';
   }
-  if (['all', 'site', ''].includes(t)) {
+  if (['all', 'site', 'te gjitha', 'hepsi', 'tumu', ''].includes(t)) {
     return null;
   }
   return null;
 }
+
+const CUISINE_SYNONYMS = {
+  italian: 'italijanska',
+  italiane: 'italijanska',
+  italyan: 'italijanska',
+  macedonian: 'makedonska',
+  maqedonase: 'makedonska',
+  maqedone: 'makedonska',
+  makedon: 'makedonska',
+  traditional: 'tradicionalna',
+  tradicionale: 'tradicionalna',
+  geleneksel: 'tradicionalna',
+  mexican: 'meksikanska',
+  meksikane: 'meksikanska',
+  meksika: 'meksikanska',
+  japanese: 'japonska',
+  japoneze: 'japonska',
+  japon: 'japonska',
+  sushi: 'sushi',
+  mediterranean: 'mediteranska',
+  mesdhetare: 'mediteranska',
+  akdeniz: 'mediteranska',
+  international: 'internacionalna',
+  nderkombetare: 'internacionalna',
+  uluslararasi: 'internacionalna',
+  seafood: 'morska',
+  deti: 'morska',
+  deniz: 'morska',
+  grill: 'skara',
+  zgare: 'skara',
+  izgara: 'skara',
+  comedy: 'komedija',
+  komedi: 'komedija',
+  drama: 'drama',
+  drame: 'drama',
+  dram: 'drama',
+  opera: 'opera',
+  ballet: 'balet',
+  balet: 'balet',
+  bale: 'balet',
+  children: 'detski',
+  kids: 'detski',
+  femije: 'detski',
+  cocuk: 'detski'
+};
 
 /**
  * Strip ```json ... ``` markdown code fences and parse JSON safely.
@@ -132,7 +184,10 @@ export function filterPlaces(places, params) {
   }
 
   if (cuisineQuery) {
-    const tokens = cuisineQuery.split(' ').filter(Boolean);
+    const tokens = cuisineQuery
+      .split(' ')
+      .filter(Boolean)
+      .map((tok) => CUISINE_SYNONYMS[tok] || tok);
     results = results.filter((p) => {
       const hay = `${normalizeText(p.cuisine)} ${normalizeText(p.name)}`;
       return tokens.some((tok) => hay.includes(tok));

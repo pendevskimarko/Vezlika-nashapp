@@ -45,23 +45,121 @@ app.get('/api/places', async (req, res) => {
   }
 });
 
+const SUPPORTED_LANGS = ['mk', 'sq', 'tr', 'en'];
+
+function normalizeLang(lang) {
+  return SUPPORTED_LANGS.includes(lang) ? lang : 'mk';
+}
+
+const AI_MESSAGES = {
+  mk: {
+    searchEmpty: 'Внесете текст за AI пребарување.',
+    searchLlmError: 'AI пребарувањето не успеа да го разбере барањето или AI серверот е недостапен. Можете слободно да ги користите обичните филтри.',
+    searchDbError: 'Грешка при филтрирање на местата.',
+    reserveEmpty: 'Напишете што сакате да резервирате.',
+    reserveLlmError: 'AI асистентот моментално не е достапен или врати невалиден одговор. Обидете се повторно или користете ја рачната резервација.',
+    place: 'место (ресторан или театар)',
+    exactPlace: (name) => `точно име на место од листата („${name}“ не е пронајдено во Скопје демо местата)`,
+    dateTime: 'датум и време',
+    validDateTime: 'валиден датум и време',
+    people: 'број на луѓе',
+    name: 'име за резервацијата',
+    phone: 'телефонски број',
+    capacityExceeded: (placeName, cap) =>
+      `Капацитетот на ${placeName} е најмногу ${cap} лица. За колку луѓе да направиме резервација?`,
+    missingInfo: (fields) =>
+      `За да ја подготвам резервацијата, ве молам наведете: ${fields.join(', ')}.`,
+    createMissing: 'Сите полиња се задолжителни: место, датум и време, број на луѓе, име и телефон.',
+    createInvalidDate: 'Невалиден формат за датум и време.',
+    createPlaceNotFound: 'Избраното место не е пронајдено.',
+    createCapacityExceeded: (placeName, cap) =>
+      `Капацитетот на ${placeName} е ${cap} лица. Ве молиме намалете го бројот на луѓе.`
+  },
+  sq: {
+    searchEmpty: 'Shkruani tekst për kërkim me AI.',
+    searchLlmError: 'Kërkimi me AI nuk e kuptoi kërkesën ose serveri AI nuk është i disponueshëm. Mund të përdorni filtrat standardë.',
+    searchDbError: 'Gabim gjatë filtrimit të vendeve.',
+    reserveEmpty: 'Shkruani çfarë dëshironi të rezervoni.',
+    reserveLlmError: 'Asistenti AI nuk është i disponueshëm ose ktheu një përgjigje të pavlefshme. Provoni përsëri ose përdorni rezervimin manual.',
+    place: 'vend (restorant ose teatër)',
+    exactPlace: (name) => `emri i saktë i vendit nga lista („${name}“ nuk u gjet në vendet demo të Shkupit)`,
+    dateTime: 'data dhe ora',
+    validDateTime: 'datë dhe orë e vlefshme',
+    people: 'numri i personave',
+    name: 'emri për rezervimin',
+    phone: 'numri i telefonit',
+    capacityExceeded: (placeName, cap) =>
+      `Kapaciteti i ${placeName} është maksimumi ${cap} persona. Për sa persona të bëjmë rezervimin?`,
+    missingInfo: (fields) =>
+      `Për të përgatitur rezervimin, ju lutem specifikoni: ${fields.join(', ')}.`,
+    createMissing: 'Të gjitha fushat janë të detyrueshme: vendi, data dhe ora, numri i personave, emri dhe telefoni.',
+    createInvalidDate: 'Format i pavlefshëm i datës dhe orës.',
+    createPlaceNotFound: 'Vendi i zgjedhur nuk u gjet.',
+    createCapacityExceeded: (placeName, cap) =>
+      `Kapaciteti i ${placeName} është ${cap} persona. Ju lutem ulni numrin e personave.`
+  },
+  tr: {
+    searchEmpty: 'AI araması için metin girin.',
+    searchLlmError: 'AI araması isteğinizi anlayamadı veya AI sunucusu şu anda kullanılamıyor. Standart filtreleri kullanabilirsiniz.',
+    searchDbError: 'Mekanlar filtrelenirken hata oluştu.',
+    reserveEmpty: 'Ne rezerve etmek istediğinizi yazın.',
+    reserveLlmError: 'AI asistanı şu anda kullanılamıyor veya geçersiz bir yanıt döndürdü. Tekrar deneyin veya manuel rezervasyon kullanın.',
+    place: 'mekan (restoran veya tiyatro)',
+    exactPlace: (name) => `listeden tam mekan adı („${name}“ Üsküp demo mekanlarında bulunamadı)`,
+    dateTime: 'tarih ve saat',
+    validDateTime: 'geçerli tarih ve saat',
+    people: 'kişi sayısı',
+    name: 'rezervasyon adı',
+    phone: 'telefon numarası',
+    capacityExceeded: (placeName, cap) =>
+      `${placeName} kapasitesi en fazla ${cap} kişidir. Kaç kişi için rezervasyon yapalım?`,
+    missingInfo: (fields) =>
+      `Rezervasyonu hazırlayabilmem için lütfen belirtin: ${fields.join(', ')}.`,
+    createMissing: 'Tüm alanlar zorunludur: mekan, tarih ve saat, kişi sayısı, ad ve telefon.',
+    createInvalidDate: 'Geçersiz tarih ve saat formatı.',
+    createPlaceNotFound: 'Seçilen mekan bulunamadı.',
+    createCapacityExceeded: (placeName, cap) =>
+      `${placeName} kapasitesi ${cap} kişidir. Lütfen kişi sayısını azaltın.`
+  },
+  en: {
+    searchEmpty: 'Enter text for AI search.',
+    searchLlmError: 'AI search could not understand the request or the AI server is unavailable. You can use the standard filters.',
+    searchDbError: 'Error filtering places.',
+    reserveEmpty: 'Write what you would like to reserve.',
+    reserveLlmError: 'The AI assistant is currently unavailable or returned an invalid response. Try again or use manual booking.',
+    place: 'place (restaurant or theater)',
+    exactPlace: (name) => `exact place name from the list ("${name}" was not found in the Skopje demo places)`,
+    dateTime: 'date and time',
+    validDateTime: 'valid date and time',
+    people: 'number of guests',
+    name: 'guest name',
+    phone: 'phone number',
+    capacityExceeded: (placeName, cap) =>
+      `${placeName} has a maximum capacity of ${cap} guests. How many guests should we book for?`,
+    missingInfo: (fields) =>
+      `To prepare your reservation, please provide: ${fields.join(', ')}.`,
+    createMissing: 'All fields are required: place, date & time, guests, name, and phone.',
+    createInvalidDate: 'Invalid date and time format.',
+    createPlaceNotFound: 'Selected place was not found.',
+    createCapacityExceeded: (placeName, cap) =>
+      `${placeName} has a capacity of ${cap} guests. Please reduce the party size.`
+  }
+};
+
 // 3. Create reservation (always starts as "pending")
 app.post('/api/reservations', async (req, res) => {
   try {
-    const { place_id, date_time, people, name, phone } = req.body || {};
+    const { place_id, date_time, people, name, phone, lang } = req.body || {};
+    const msg = AI_MESSAGES[normalizeLang(lang)];
     const numPeople = Number(people);
 
     if (!place_id || !date_time || !Number.isInteger(numPeople) || numPeople <= 0 || !name?.trim() || !phone?.trim()) {
-      return res.status(400).json({
-        error: 'Сите полиња се задолжителни: место, датум и време, број на луѓе, име и телефон.'
-      });
+      return res.status(400).json({ error: msg.createMissing });
     }
 
     const parsedDate = new Date(date_time);
     if (Number.isNaN(parsedDate.getTime())) {
-      return res.status(400).json({
-        error: 'Невалиден формат за датум и време.'
-      });
+      return res.status(400).json({ error: msg.createInvalidDate });
     }
 
     const supabase = getSupabase();
@@ -72,12 +170,12 @@ app.post('/api/reservations', async (req, res) => {
       .single();
 
     if (placeError || !place) {
-      return res.status(404).json({ error: 'Избраното место не е пронајдено.' });
+      return res.status(404).json({ error: msg.createPlaceNotFound });
     }
 
     if (numPeople > place.capacity) {
       return res.status(400).json({
-        error: `Капацитетот на ${place.name} е ${place.capacity} лица. Ве молиме намалете го бројот на луѓе.`
+        error: msg.createCapacityExceeded(place.name, place.capacity)
       });
     }
 
@@ -166,12 +264,11 @@ app.patch('/api/reservations/:id', async (req, res) => {
 
 // 6. AI Search: natural language -> JSON filters -> matching places
 app.post('/api/ai/search', async (req, res) => {
-  const { query, lat, lng } = req.body || {};
+  const { query, lat, lng, lang } = req.body || {};
+  const msg = AI_MESSAGES[normalizeLang(lang)];
 
   if (!query || !String(query).trim()) {
-    return res.status(400).json({
-      error: 'Внесете текст за AI пребарување.'
-    });
+    return res.status(400).json({ error: msg.searchEmpty });
   }
 
   let parsedFilters;
@@ -196,7 +293,7 @@ app.post('/api/ai/search', async (req, res) => {
   } catch (err) {
     console.error('POST /api/ai/search LLM error:', err);
     return res.status(502).json({
-      error: 'AI пребарувањето не успеа да го разбере барањето или AI серверот е недостапен. Можете слободно да ги користите обичните филтри.',
+      error: msg.searchLlmError,
       details: err.message
     });
   }
@@ -215,25 +312,24 @@ app.post('/api/ai/search', async (req, res) => {
     });
   } catch (err) {
     console.error('POST /api/ai/search DB error:', err);
-    res.status(500).json({ error: err.message || 'Грешка при филтрирање на местата.' });
+    res.status(500).json({ error: err.message || msg.searchDbError });
   }
 });
 
 // 7. AI Reservation: natural language -> parsed fields -> missing question OR confirmation preview
 app.post('/api/ai/reserve', async (req, res) => {
-  const { query, draft } = req.body || {};
+  const { query, draft, lang } = req.body || {};
+  const msg = AI_MESSAGES[normalizeLang(lang)];
 
   if (!query || !String(query).trim()) {
-    return res.status(400).json({
-      error: 'Напишете што сакате да резервирате.'
-    });
+    return res.status(400).json({ error: msg.reserveEmpty });
   }
 
   let allPlaces;
   try {
     allPlaces = await fetchAllPlaces();
   } catch (err) {
-    return res.status(500).json({ error: err.message || 'Грешка при читање на местата.' });
+    return res.status(500).json({ error: err.message || msg.searchDbError });
   }
 
   let extracted;
@@ -242,7 +338,7 @@ app.post('/api/ai/reserve', async (req, res) => {
   } catch (err) {
     console.error('POST /api/ai/reserve LLM error:', err);
     return res.status(502).json({
-      error: 'AI асистентот моментално не е достапен или врати невалиден одговор. Обидете се повторно или користете ја рачната резервација.',
+      error: msg.reserveLlmError,
       details: err.message
     });
   }
@@ -260,45 +356,45 @@ app.post('/api/ai/reserve', async (req, res) => {
 
   const missingLabels = [];
   if (!merged.place_name) {
-    missingLabels.push('место (ресторан или театар)');
+    missingLabels.push(msg.place);
   } else if (!matchedPlace) {
-    missingLabels.push(`точно име на место од листата („${merged.place_name}“ не е пронајдено во Скопје демо местата)`);
+    missingLabels.push(msg.exactPlace(merged.place_name));
   }
 
   let validDate = null;
   if (!merged.date_time) {
-    missingLabels.push('датум и време');
+    missingLabels.push(msg.dateTime);
   } else {
     const d = new Date(merged.date_time);
     if (Number.isNaN(d.getTime())) {
-      missingLabels.push('валиден датум и време');
+      missingLabels.push(msg.validDateTime);
     } else {
       validDate = d;
     }
   }
 
   if (!merged.people || merged.people <= 0) {
-    missingLabels.push('број на луѓе');
+    missingLabels.push(msg.people);
   } else if (matchedPlace && merged.people > matchedPlace.capacity) {
     return res.json({
       status: 'needs_info',
-      question: `Капацитетот на ${matchedPlace.name} е најмногу ${matchedPlace.capacity} лица. За колку луѓе да направиме резервација?`,
+      question: msg.capacityExceeded(matchedPlace.name, matchedPlace.capacity),
       draft: { ...merged, place_name: matchedPlace.name, people: null },
       matched_place: matchedPlace
     });
   }
 
   if (!merged.name) {
-    missingLabels.push('име за резервацијата');
+    missingLabels.push(msg.name);
   }
   if (!merged.phone) {
-    missingLabels.push('телефонски број');
+    missingLabels.push(msg.phone);
   }
 
   if (missingLabels.length > 0) {
     return res.json({
       status: 'needs_info',
-      question: `За да ја подготвам резервацијата, ве молам наведете: ${missingLabels.join(', ')}.`,
+      question: msg.missingInfo(missingLabels),
       draft: {
         ...merged,
         place_name: matchedPlace ? matchedPlace.name : merged.place_name

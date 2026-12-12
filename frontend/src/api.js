@@ -27,20 +27,21 @@ export function fetchPlaces(filters = {}) {
   return request(`/api/places${qs ? `?${qs}` : ''}`);
 }
 
-export function aiSearch(query, coords = null) {
+export function aiSearch(query, coords = null, lang = 'mk') {
   return request('/api/ai/search', {
     method: 'POST',
     body: JSON.stringify({
       query,
+      lang,
       ...(coords ? { lat: coords.lat, lng: coords.lng } : {})
     })
   });
 }
 
-export function aiReserve(query, draft = null) {
+export function aiReserve(query, draft = null, lang = 'mk') {
   return request('/api/ai/reserve', {
     method: 'POST',
-    body: JSON.stringify({ query, draft })
+    body: JSON.stringify({ query, draft, lang })
   });
 }
 

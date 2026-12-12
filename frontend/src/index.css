@@ -7,6 +7,7 @@
 }
 
 :root[data-theme="dark"] {
+  color-scheme: dark;
   --bg: #1A1A1A;
   --surface: #242424;
   --surface-2: #30302E;
@@ -22,9 +23,13 @@
   --accent: #8B5E3C;
   --brass: #B69A70;
   --paper: #E9E0D2;
+  --shadow-elevated: 0 28px 60px -24px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(246, 241, 231, 0.05);
+  --shadow-card: 0 16px 36px -20px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(246, 241, 231, 0.04);
+  --aura: radial-gradient(circle at 50% 52%, rgba(182, 154, 112, 0.22) 0%, rgba(139, 94, 60, 0.08) 42%, transparent 72%);
 }
 
 :root[data-theme="light"] {
+  color-scheme: light;
   --bg: #F6F1E7;
   --surface: #FFFCF6;
   --input: #FFFCF6;
@@ -40,29 +45,41 @@
   --accent: #8B5E3C;
   --brass: #B69A70;
   --paper: #E9E0D2;
+  --shadow-elevated: 0 26px 56px -24px rgba(26, 26, 26, 0.16);
+  --shadow-card: 0 14px 30px -18px rgba(26, 26, 26, 0.12);
+  --aura: radial-gradient(circle at 50% 52%, rgba(182, 154, 112, 0.24) 0%, rgba(233, 224, 210, 0.35) 45%, transparent 74%);
+}
+
+html {
+  scroll-behavior: smooth;
 }
 
 body {
   font-family: var(--font);
+  font-weight: 400;
   background-color: var(--bg);
   color: var(--text);
   font-size: 16.5px;
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
-  transition: background-color 0.2s ease, color 0.2s ease;
+  -moz-osx-font-smoothing: grayscale;
+  transition: background-color 0.25s ease, color 0.25s ease;
 }
 
 .sredi-h1 {
   font-weight: 500;
-  font-size: clamp(28px, 4vw, 40px);
+  font-size: clamp(34px, 4.2vw, 42px);
   line-height: 1.12;
   letter-spacing: -0.025em;
+  color: var(--text);
 }
 
 .sredi-h2 {
   font-weight: 600;
-  font-size: clamp(20px, 2.5vw, 25px);
-  line-height: 1.25;
+  font-size: clamp(22px, 2.4vw, 26px);
+  line-height: 1.24;
+  letter-spacing: -0.015em;
+  color: var(--text);
 }
 
 .sredi-label {
@@ -78,19 +95,48 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+.sredi-atelier {
+  background-color: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--brass) 28%, var(--border));
+  box-shadow: var(--shadow-elevated);
+  color: var(--text);
+}
+
 .sredi-card {
   background-color: var(--surface);
   border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
+  color: var(--text);
+  transition: border-color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.sredi-card-hover:hover {
+  border-color: color-mix(in srgb, var(--brass) 65%, var(--border));
+  transform: translateY(-2px);
+}
+
+.sredi-surface-2 {
+  background-color: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
 }
 
 .sredi-input {
   background-color: var(--input);
   border: 1px solid var(--border);
   color: var(--text);
+  font-size: 15.5px;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
 }
 
 .sredi-input::placeholder {
   color: var(--hint);
+}
+
+.sredi-input:focus {
+  outline: none;
+  border-color: var(--brass);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brass) 18%, transparent);
 }
 
 .sredi-btn-primary {
@@ -98,14 +144,76 @@ body {
   color: var(--on-primary);
   font-weight: 600;
   font-size: 15px;
+  letter-spacing: 0.01em;
+  border: 1px solid color-mix(in srgb, var(--brass) 25%, transparent);
+  transition: background-color 0.18s ease, transform 0.15s ease, box-shadow 0.18s ease;
 }
 
 .sredi-btn-primary:hover:not(:disabled) {
   background-color: var(--primary-pressed);
+  box-shadow: 0 10px 24px -10px rgba(74, 95, 78, 0.65);
+}
+
+.sredi-btn-primary:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.sredi-btn-secondary {
+  background-color: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-weight: 500;
+  font-size: 15px;
+  transition: border-color 0.18s ease, background-color 0.18s ease;
+}
+
+.sredi-btn-secondary:hover:not(:disabled) {
+  border-color: var(--brass);
+}
+
+.sredi-chip {
+  font-weight: 500;
+  font-size: 14.5px;
+}
+
+.sredi-tab-group {
+  background-color: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.sredi-tab-active {
+  background-color: var(--selected-bg);
+  color: var(--text);
+  border: 1px solid var(--brass);
+  font-weight: 600;
+}
+
+.sredi-tab-idle {
+  color: var(--text-2);
+  border: 1px solid transparent;
+  font-weight: 500;
+}
+
+.sredi-tab-idle:hover {
+  color: var(--text);
 }
 
 .sredi-fiskalna {
   background-color: var(--paper);
   color: #1A1A1A;
   border: 1px dashed #B69A70;
+  box-shadow: 0 22px 44px -22px rgba(0, 0, 0, 0.55);
+}
+
+.sredi-meze-aura {
+  background: var(--aura);
+}
+
+@keyframes mezeFloat {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-6px); }
+}
+
+.sredi-meze-float {
+  animation: mezeFloat 4.5s ease-in-out infinite;
 }

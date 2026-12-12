@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { aiSearch, fetchPlaces } from './api.js';
-import AiReserveBox from './components/AiReserveBox.jsx';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { aiReserve, aiSearch, createReservation, fetchPlaces } from './api.js';
+import FiskalnaSlip from './components/FiskalnaSlip.jsx';
+import MezeMascot from './components/MezeMascot.jsx';
+import MezeStage from './components/MezeStage.jsx';
 import PartnerPage from './components/PartnerPage.jsx';
 import ReservationModal from './components/ReservationModal.jsx';
 import SpeechMicButton from './components/SpeechMicButton.jsx';
+import { LANGUAGES, getLangMeta, getTranslations } from './i18n.js';
 
 const INITIAL_FILTERS = {
   type: '',
@@ -14,13 +17,36 @@ const INITIAL_FILTERS = {
   cuisine: ''
 };
 
-function PlaceImage({ src, alt, type }) {
+function formatSkopjeDateTime(isoStr, lang = 'mk') {
+  try {
+    const { dateLocale } = getLangMeta(lang);
+    return new Intl.DateTimeFormat(dateLocale, {
+      timeZone: 'Europe/Skopje',
+      dateStyle: 'medium',
+      timeStyle: 'short'
+    }).format(new Date(isoStr));
+  } catch {
+    return isoStr;
+  }
+}
+
+function PlaceImage({ src, alt, type, t }) {
   const [failed, setFailed] = useState(false);
 
   if (!src || failed) {
     return (
-      <div className="h-44 w-full bg-gradient-to-br from-slate-800 to-indigo-900 flex items-center justify-center text-white/80 text-sm font-medium">
-        {type === 'theater' ? '🎭 Театар во Скопје (Демо)' : '🍽️ Ресторан во Скопје (Демо)'}
+      <div
+        className="h-56 w-full flex flex-col items-center justify-center gap-2 text-sm font-medium"
+        style={{ backgroundColor: 'var(--surface-2)', color: 'var(--text-2)' }}
+      >
+        <img
+          src="/images/meze-head.png"
+          alt="Meze"
+          className="h-12 w-12 object-contain opacity-90"
+        />
+        <span>
+          {type === 'theater' ? t.demoTheaterPlaceholder : t.demoRestaurantPlaceholder}
+        </span>
       </div>
     );
   }
@@ -31,7 +57,7 @@ function PlaceImage({ src, alt, type }) {
       alt={alt}
       loading="lazy"
       onError={() => setFailed(true)}
-      className="h-44 w-full object-cover"
+      className="h-56 w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
     />
   );
 }
@@ -40,6 +66,22 @@ export default function App() {
   const [page, setPage] = useState(() =>
     window.location.pathname.startsWith('/partner') ? 'partner' : 'explore'
   );
+  const [lang, setLang] = useState(() => {
+    try {
+      const saved = localStorage.getItem('sredi-lang');
+      return LANGUAGES.some((l) => l.code === saved) ? saved : 'mk';
+    } catch {
+      return 'mk';
+    }
+  });
+  const [theme, setTheme] = useState(() => {
+    try {
+      const saved = localStorage.getItem('sredi-theme');
+      return saved === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
 
   const [places, setPlaces] = useState([]);
   const [loadingPlaces, setLoadingPlaces] = useState(true);
@@ -49,17 +91,48 @@ export default function App() {
   const [coords, setCoords] = useState(null);
   const [geoStatus, setGeoStatus] = useState('');
 
+  // Unified Atelier AI Concierge state ('reserve' | 'search')
+  const [atelierMode, setAtelierMode] = useState('reserve');
+
   // AI Search state
   const [aiQuery, setAiQuery] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
   const [aiMessage, setAiMessage] = useState('');
   const [aiError, setAiError] = useState('');
 
-  // Manual Reservation Modal state
+  // AI Reserve state
+  const [reserveInput, setReserveInput] = useState('');
+  const [reserveLoading, setReserveLoading] = useState(false);
+  const [reserveError, setReserveError] = useState('');
+  const [reserveDraft, setReserveDraft] = useState(null);
+  const [reserveQuestion, setReserveQuestion] = useState('');
+  const [reservePreview, setReservePreview] = useState(null);
+  const [reserveSaving, setReserveSaving] = useState(false);
+
+  // Manual Modal + Latest Created Reservation
   const [selectedPlace, setSelectedPlace] = useState(null);
-  const [manualSuccess, setManualSuccess] = useState(null);
+  const [createdReservation, setCreatedReservation] = useState(null);
 
   const skipNextFetchRef = useRef(false);
+  const t = getTranslations(lang);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    try {
+      localStorage.setItem('sredi-theme', theme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    try {
+      localStorage.setItem('sredi-lang', lang);
+    } catch {
+      // ignore storage errors
+    }
+  }, [lang]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -105,24 +178,24 @@ export default function App() {
 
   const handleRequestLocation = () => {
     if (!navigator.geolocation) {
-      setGeoStatus('Вашиот прелистувач не поддржува геолокација.');
+      setGeoStatus(t.geoUnsupported);
       return;
     }
-    setGeoStatus('Се презема локацијата...');
+    setGeoStatus(t.geoLoading);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        const nextCoords = {
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude
-        };
-        setCoords(nextCoords);
-        setGeoStatus('Локацијата е активна');
+        setCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+        setGeoStatus(t.geoActive);
       },
-      () => {
-        setGeoStatus('Нема дозвола за локација. Прикажани се сите растојанија.');
-      },
+      () => setGeoStatus(t.geoDenied),
       { enableHighAccuracy: false, timeout: 8000 }
     );
+  };
+
+  const updateManualFilters = (updater) => {
+    setAiMessage('');
+    setAiError('');
+    setFilters(updater);
   };
 
   const handleAiSearchSubmit = async (e) => {
@@ -134,8 +207,9 @@ export default function App() {
     setAiMessage('');
 
     try {
-      const data = await aiSearch(aiQuery.trim(), coords);
+      const data = await aiSearch(aiQuery.trim(), coords, lang);
       const f = data.filters || {};
+      const matched = data.places || [];
 
       skipNextFetchRef.current = true;
       setFilters({
@@ -146,13 +220,78 @@ export default function App() {
         max_distance_km: f.max_distance_km ? String(f.max_distance_km) : '',
         cuisine: f.cuisine || ''
       });
-      setPlaces(data.places || []);
-      setAiMessage('AI ги пополни филтрите подолу според вашето барање.');
+      setPlaces(matched);
+      if (matched.length > 0) {
+        setAiMessage(t.aiSearchApplied);
+      } else {
+        setAiError(t.aiSearchNoResults);
+      }
     } catch (err) {
       setAiError(err.message);
     } finally {
       setAiLoading(false);
     }
+  };
+
+  const handleAiReserveSubmit = async (e) => {
+    e.preventDefault();
+    if (!reserveInput.trim()) return;
+
+    setReserveLoading(true);
+    setReserveError('');
+    setCreatedReservation(null);
+
+    try {
+      const res = await aiReserve(reserveInput.trim(), reserveDraft, lang);
+      if (res.status === 'needs_info') {
+        setReserveDraft(res.draft || null);
+        setReserveQuestion(res.question || t.aiReserveMissingFallback);
+        setReservePreview(null);
+        setReserveInput('');
+      } else if (res.status === 'ready' && res.reservation_preview) {
+        setReservePreview(res.reservation_preview);
+        setReserveQuestion('');
+        setReserveDraft(null);
+      }
+    } catch (err) {
+      setReserveError(err.message);
+    } finally {
+      setReserveLoading(false);
+    }
+  };
+
+  const handleConfirmAiSave = async () => {
+    if (!reservePreview) return;
+    setReserveSaving(true);
+    setReserveError('');
+    try {
+      const res = await createReservation({
+        place_id: reservePreview.place_id,
+        date_time: reservePreview.date_time,
+        people: reservePreview.people,
+        name: reservePreview.name,
+        phone: reservePreview.phone,
+        lang
+      });
+      setCreatedReservation(res.reservation);
+      setReservePreview(null);
+      setReserveDraft(null);
+      setReserveQuestion('');
+      setReserveInput('');
+    } catch (err) {
+      setReserveError(err.message);
+    } finally {
+      setReserveSaving(false);
+    }
+  };
+
+  const handleResetReserve = () => {
+    setReserveInput('');
+    setReserveDraft(null);
+    setReserveQuestion('');
+    setReservePreview(null);
+    setReserveError('');
+    setCreatedReservation(null);
   };
 
   const handleResetFilters = () => {
@@ -162,175 +301,429 @@ export default function App() {
     setAiError('');
   };
 
+  const moods = useMemo(
+    () => [
+      {
+        id: 'traditional',
+        label: t.moodTraditional,
+        apply: { type: 'restaurant', cuisine: 'Македонска', price_level: '' }
+      },
+      {
+        id: 'italian',
+        label: t.moodItalian,
+        apply: { type: 'restaurant', cuisine: 'Италијанска', price_level: '' }
+      },
+      {
+        id: 'theater',
+        label: t.moodTheater,
+        apply: { type: 'theater', cuisine: '', price_level: '' }
+      },
+      {
+        id: 'fine',
+        label: t.moodFine,
+        apply: { type: 'restaurant', cuisine: '', price_level: '€€€' }
+      }
+    ],
+    [t]
+  );
+
+  const activeMoodId = moods.find(
+    (m) =>
+      filters.type === m.apply.type &&
+      filters.cuisine === m.apply.cuisine &&
+      filters.price_level === m.apply.price_level
+  )?.id;
+
+  const toggleMood = (mood) => {
+    setAiMessage('');
+    setAiError('');
+    if (activeMoodId === mood.id) {
+      setFilters(INITIAL_FILTERS);
+    } else {
+      setFilters({
+        ...INITIAL_FILTERS,
+        ...mood.apply
+      });
+    }
+  };
+
+  const activeError = atelierMode === 'reserve' ? reserveError : aiError;
+  const noPlacesFound = !loadingPlaces && places.length === 0;
+  const isFail =
+    Boolean(activeError) ||
+    Boolean(placesError) ||
+    (noPlacesFound && !reservePreview && !createdReservation);
+  const isWin =
+    !isFail &&
+    (Boolean(reservePreview) ||
+      Boolean(createdReservation) ||
+      (atelierMode === 'search' && Boolean(aiMessage) && places.length > 0));
+
+  const mascotState = isFail ? 'fail' : isWin ? 'win' : 'waving';
+
+  const mezeBubble =
+    (activeError && activeError !== t.aiSearchNoResults ? activeError : '') ||
+    placesError ||
+    (noPlacesFound && !reservePreview && !createdReservation ? t.mezeBubbleNoResults : '') ||
+    (atelierMode === 'reserve' && reserveQuestion) ||
+    (isWin ? t.mezeBubbleWin : t.mezeBubbleIdle);
+
+  const featuredPlace = places[0] || null;
+
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50">
-      {/* Header */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3">
+    <div className="min-h-screen flex flex-col">
+      {/* Luxury Minimal Header */}
+      <header
+        className="sticky top-0 z-30 border-b backdrop-blur-md"
+        style={{
+          backgroundColor: 'color-mix(in srgb, var(--bg) 88%, transparent)',
+          borderColor: 'color-mix(in srgb, var(--brass) 22%, var(--border))'
+        }}
+      >
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3.5">
           <button
             type="button"
             onClick={() => navigateTo('explore')}
-            className="text-left"
+            className="flex items-center gap-3 text-left group"
           >
-            <div className="flex items-center gap-2">
-              <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-slate-900 text-sm font-bold text-white">
-                СК
+            <img
+              src={theme === 'dark' ? '/images/sredi-logo-dark.png' : '/images/sredi-logo.png'}
+              alt="SREDI"
+              className="h-8 sm:h-9 w-auto object-contain transition-opacity group-hover:opacity-90"
+            />
+            <div
+              className="hidden md:block border-l pl-3.5"
+              style={{ borderColor: 'color-mix(in srgb, var(--brass) 35%, var(--border))' }}
+            >
+              <span className="sredi-label block" style={{ color: 'var(--brass)' }}>
+                {t.brandSubtitle}
               </span>
-              <div>
-                <h1 className="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 leading-tight">
-                  Скопје Резервации
-                </h1>
-                <p className="text-[11px] text-slate-500">
-                  Ресторани и театри · Демо апликација
-                </p>
-              </div>
+              <span className="text-xs" style={{ color: 'var(--text-2)' }}>
+                {t.brandTagline}
+              </span>
             </div>
           </button>
 
-          <nav className="flex items-center gap-1.5 rounded-xl bg-slate-100 p-1">
+          <nav className="sredi-tab-group flex items-center gap-1 rounded-full p-1">
             <button
               type="button"
               onClick={() => navigateTo('explore')}
-              className={`rounded-lg px-3 py-1.5 text-xs sm:text-sm font-semibold transition ${
-                page === 'explore'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+              className={`sredi-chip rounded-full px-4 py-1.5 text-xs sm:text-sm transition ${
+                page === 'explore' ? 'sredi-tab-active' : 'sredi-tab-idle'
               }`}
             >
-              Места и AI
+              {t.navExplore}
             </button>
             <button
               type="button"
               onClick={() => navigateTo('partner')}
-              className={`rounded-lg px-3 py-1.5 text-xs sm:text-sm font-semibold transition ${
-                page === 'partner'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+              className={`sredi-chip rounded-full px-4 py-1.5 text-xs sm:text-sm transition ${
+                page === 'partner' ? 'sredi-tab-active' : 'sredi-tab-idle'
               }`}
             >
-              За места (Партнери)
+              {t.navPartner}
             </button>
           </nav>
+
+          <div className="flex items-center gap-2">
+            <label className="sr-only" htmlFor="sredi-lang-select">
+              {t.langSelectLabel}
+            </label>
+            <select
+              id="sredi-lang-select"
+              value={lang}
+              onChange={(e) => setLang(e.target.value)}
+              aria-label={t.langSelectLabel}
+              className="sredi-input sredi-chip rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-semibold cursor-pointer"
+            >
+              {LANGUAGES.map((item) => (
+                <option key={item.code} value={item.code}>
+                  {item.short} · {item.label}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
+              aria-label={theme === 'dark' ? t.themeToLight : t.themeToDark}
+              title={theme === 'dark' ? t.themeToLight : t.themeToDark}
+              className="sredi-btn-secondary rounded-full h-9 w-9 inline-flex items-center justify-center text-sm"
+            >
+              {theme === 'dark' ? '☀️' : '🌙'}
+            </button>
+          </div>
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-5 space-y-5">
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 sm:px-6 py-6 sm:py-8 space-y-8">
         {page === 'partner' ? (
-          <PartnerPage />
+          <PartnerPage lang={lang} />
         ) : (
           <>
-            {manualSuccess && (
-              <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900 flex items-center justify-between gap-3">
-                <div>
-                  <strong>Успешно испратена резервација!</strong> Место:{' '}
-                  {manualSuccess.places?.name || '—'} · Статус:{' '}
-                  <span className="font-semibold">На чекање (pending)</span>.
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setManualSuccess(null)}
-                  className="text-xs font-semibold underline shrink-0"
-                >
-                  Затвори
-                </button>
-              </div>
-            )}
-
-            {/* AI Search Box */}
-            <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-sm space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-base sm:text-lg font-bold text-slate-900">
-                    AI пребарување на места во Скопје
-                  </h2>
-                  <p className="text-xs sm:text-sm text-slate-500">
-                    Напишете или кажете на македонски — текстот можете да го исправите пред пребарување.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setAiQuery('маса за 4 вечерва до 1500 ден, италијанско')}
-                  className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-200 transition"
-                >
-                  Пробај пример
-                </button>
-              </div>
-
-              <form onSubmit={handleAiSearchSubmit} className="flex flex-col sm:flex-row gap-2">
-                <div className="flex flex-1 gap-2">
-                  <input
-                    type="text"
-                    value={aiQuery}
-                    onChange={(e) => setAiQuery(e.target.value)}
-                    placeholder="пр. маса за 4 вечерва до 1500 ден, италијанско"
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-200"
-                  />
-                  <SpeechMicButton
-                    onTranscript={(text) => setAiQuery(text)}
-                    onError={(msg) => setAiError(msg)}
-                    disabled={aiLoading}
+            {/* Signature 3-Column Editorial Concierge Stage */}
+            <section className="sredi-atelier rounded-3xl p-5 sm:p-7 lg:p-8">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-7 items-stretch">
+                {/* Left Column: Meze Stage */}
+                <div className="lg:col-span-3 flex items-center justify-center">
+                  <MezeStage
+                    state={mascotState}
+                    bubbleText={mezeBubble}
+                    eyebrow={t.aiReserveEyebrow}
                   />
                 </div>
-                <button
-                  type="submit"
-                  disabled={aiLoading || !aiQuery.trim()}
-                  className="rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50 transition shrink-0"
-                >
-                  {aiLoading ? 'AI анализира...' : 'AI Пребарај'}
-                </button>
-              </form>
 
-              {aiMessage && (
-                <p className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs sm:text-sm text-emerald-800">
-                  {aiMessage}
-                </p>
-              )}
+                {/* Center Column: Editorial Concierge Control */}
+                <div className="lg:col-span-5 flex flex-col justify-between gap-5">
+                  <div className="space-y-2.5">
+                    <span className="sredi-label block" style={{ color: 'var(--brass)' }}>
+                      {t.heroEyebrow}
+                    </span>
+                    <h1 className="sredi-h1">{t.heroTitle}</h1>
+                    <p className="text-sm sm:text-base leading-relaxed" style={{ color: 'var(--text-2)' }}>
+                      {t.heroSubtitle}
+                    </p>
+                  </div>
 
-              {aiError && (
-                <p className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs sm:text-sm text-rose-700">
-                  {aiError}
-                </p>
-              )}
+                  {/* Mode Switcher */}
+                  <div className="space-y-4">
+                    <div className="sredi-tab-group grid grid-cols-2 gap-1 rounded-2xl p-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAtelierMode('reserve');
+                          setAiError('');
+                        }}
+                        className={`rounded-xl py-2 px-3 text-xs sm:text-sm transition ${
+                          atelierMode === 'reserve' ? 'sredi-tab-active' : 'sredi-tab-idle'
+                        }`}
+                      >
+                        {t.tabAiReserve}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAtelierMode('search');
+                          setReserveError('');
+                        }}
+                        className={`rounded-xl py-2 px-3 text-xs sm:text-sm transition ${
+                          atelierMode === 'search' ? 'sredi-tab-active' : 'sredi-tab-idle'
+                        }`}
+                      >
+                        {t.tabAiSearch}
+                      </button>
+                    </div>
+
+                    {/* Quick Curated Moods */}
+                    <div className="space-y-2">
+                      <span className="sredi-label block">{t.quickMoodLabel}</span>
+                      <div className="grid grid-cols-2 gap-2">
+                        {moods.map((mood) => {
+                          const isActive = activeMoodId === mood.id;
+                          return (
+                            <button
+                              key={mood.id}
+                              type="button"
+                              onClick={() => toggleMood(mood)}
+                              className={`rounded-xl px-3 py-2 text-xs sm:text-[13px] text-left transition border ${
+                                isActive ? 'sredi-tab-active' : 'sredi-btn-secondary'
+                              }`}
+                            >
+                              {mood.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Active AI Form (Reserve or Search) */}
+                    {atelierMode === 'reserve' ? (
+                      <form onSubmit={handleAiReserveSubmit} className="space-y-2.5">
+                        {reserveDraft && (
+                          <div className="flex flex-wrap gap-1.5 text-xs">
+                            {reserveDraft.place_name && (
+                              <span className="sredi-surface-2 rounded-lg px-2.5 py-1">
+                                {t.draftPlace}: <strong>{reserveDraft.place_name}</strong>
+                              </span>
+                            )}
+                            {reserveDraft.people && (
+                              <span className="sredi-surface-2 rounded-lg px-2.5 py-1">
+                                {t.draftPeople}: <strong>{reserveDraft.people}</strong>
+                              </span>
+                            )}
+                            {reserveDraft.date_time && (
+                              <span className="sredi-surface-2 rounded-lg px-2.5 py-1">
+                                {t.draftTime}:{' '}
+                                <strong>{formatSkopjeDateTime(reserveDraft.date_time, lang)}</strong>
+                              </span>
+                            )}
+                            {reserveDraft.name && (
+                              <span className="sredi-surface-2 rounded-lg px-2.5 py-1">
+                                {t.draftName}: <strong>{reserveDraft.name}</strong>
+                              </span>
+                            )}
+                            {reserveDraft.phone && (
+                              <span className="sredi-surface-2 rounded-lg px-2.5 py-1">
+                                {t.draftPhone}: <strong>{reserveDraft.phone}</strong>
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={reserveInput}
+                            onChange={(e) => setReserveInput(e.target.value)}
+                            placeholder={
+                              reserveQuestion
+                                ? t.aiReserveAnswerPlaceholder
+                                : t.aiReserveInputPlaceholder
+                            }
+                            className="sredi-input w-full rounded-xl px-3.5 py-3"
+                          />
+                          <SpeechMicButton
+                            lang={lang}
+                            onTranscript={(text) => setReserveInput(text)}
+                            onError={(msg) => setReserveError(msg)}
+                            disabled={reserveLoading}
+                          />
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="submit"
+                            disabled={reserveLoading || !reserveInput.trim()}
+                            className="sredi-btn-primary flex-1 rounded-xl px-5 py-3 disabled:opacity-50"
+                          >
+                            {reserveLoading
+                              ? t.aiReserveLoading
+                              : reserveQuestion
+                              ? t.aiReserveSendAnswer
+                              : t.aiReserveSubmit}
+                          </button>
+                          {(reserveDraft || reservePreview) && (
+                            <button
+                              type="button"
+                              onClick={handleResetReserve}
+                              className="sredi-btn-secondary rounded-xl px-3.5 py-3 text-xs"
+                            >
+                              {t.cancel}
+                            </button>
+                          )}
+                        </div>
+                        <p className="text-xs leading-relaxed" style={{ color: 'var(--hint)' }}>
+                          {t.aiReserveExample}
+                        </p>
+                      </form>
+                    ) : (
+                      <form onSubmit={handleAiSearchSubmit} className="space-y-2.5">
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={aiQuery}
+                            onChange={(e) => setAiQuery(e.target.value)}
+                            placeholder={t.aiSearchPlaceholder}
+                            className="sredi-input w-full rounded-xl px-3.5 py-3"
+                          />
+                          <SpeechMicButton
+                            lang={lang}
+                            onTranscript={(text) => setAiQuery(text)}
+                            onError={(msg) => setAiError(msg)}
+                            disabled={aiLoading}
+                          />
+                        </div>
+
+                        <button
+                          type="submit"
+                          disabled={aiLoading || !aiQuery.trim()}
+                          className="sredi-btn-primary w-full rounded-xl px-5 py-3 disabled:opacity-50"
+                        >
+                          {aiLoading ? t.aiSearchLoading : t.aiSearchSubmit}
+                        </button>
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs leading-relaxed" style={{ color: 'var(--hint)' }}>
+                            {t.aiSearchHint}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setAiQuery(t.aiSearchExampleQuery)}
+                            className="text-xs font-semibold underline shrink-0"
+                            style={{ color: 'var(--brass)' }}
+                          >
+                            {t.aiSearchExampleBtn}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                </div>
+
+                {/* Right Column: Live Fiskalna Folio */}
+                <div className="lg:col-span-4">
+                  <FiskalnaSlip
+                    lang={lang}
+                    preview={reservePreview}
+                    createdReservation={createdReservation}
+                    featuredPlace={featuredPlace}
+                    loadingPlaces={loadingPlaces}
+                    saving={reserveSaving}
+                    onConfirmSave={handleConfirmAiSave}
+                    onCancelPreview={handleResetReserve}
+                    onDismissCreated={() => setCreatedReservation(null)}
+                    onBookFeatured={(place) => setSelectedPlace(place)}
+                    onResetFilters={handleResetFilters}
+                  />
+                </div>
+              </div>
             </section>
 
-            {/* AI Reservation Box */}
-            <AiReserveBox />
+            {/* Vezilka Hairline Divider */}
+            <div className="flex items-center gap-4 px-2">
+              <div
+                className="h-px flex-1"
+                style={{ backgroundColor: 'color-mix(in srgb, var(--brass) 30%, var(--border))' }}
+              />
+              <span className="sredi-label flex items-center gap-2" style={{ color: 'var(--brass)' }}>
+                <span className="inline-block h-1.5 w-1.5 rotate-45 border border-current" />
+                {t.dividerLabel} · {places.length}
+                <span className="inline-block h-1.5 w-1.5 rotate-45 border border-current" />
+              </span>
+              <div
+                className="h-px flex-1"
+                style={{ backgroundColor: 'color-mix(in srgb, var(--brass) 30%, var(--border))' }}
+              />
+            </div>
 
-            {/* Standard Filters */}
-            <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-sm space-y-4">
+            {/* Architectural Filter Ribbon */}
+            <section className="sredi-card rounded-2xl p-5 space-y-4">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm sm:text-base font-bold text-slate-900">
-                  Филтри
-                </h2>
+                <h2 className="sredi-h2">{t.filtersTitle}</h2>
                 <button
                   type="button"
                   onClick={handleResetFilters}
-                  className="text-xs font-medium text-indigo-600 hover:underline"
+                  className="text-xs font-semibold underline"
+                  style={{ color: 'var(--brass)' }}
                 >
-                  Исчисти ги сите филтри
+                  {t.filtersClear}
                 </button>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
-                {/* Type */}
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1.5">
-                    Тип на место
-                  </label>
-                  <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1">
+                  <label className="sredi-label block mb-1.5">{t.filterType}</label>
+                  <div className="sredi-tab-group grid grid-cols-3 gap-1 rounded-xl p-1">
                     {[
-                      { val: '', label: 'Сите' },
-                      { val: 'restaurant', label: 'Храна' },
-                      { val: 'theater', label: 'Театар' }
+                      { val: '', label: t.filterAll },
+                      { val: 'restaurant', label: t.filterFood },
+                      { val: 'theater', label: t.filterTheater }
                     ].map((opt) => (
                       <button
-                        key={opt.label}
+                        key={opt.val || 'all'}
                         type="button"
-                        onClick={() => setFilters((f) => ({ ...f, type: opt.val }))}
-                        className={`rounded-lg py-1.5 text-xs font-semibold transition ${
-                          filters.type === opt.val
-                            ? 'bg-white text-slate-900 shadow-sm'
-                            : 'text-slate-600 hover:text-slate-900'
+                        onClick={() => updateManualFilters((f) => ({ ...f, type: opt.val }))}
+                        className={`rounded-lg py-1.5 text-xs font-medium transition ${
+                          filters.type === opt.val ? 'sredi-tab-active' : 'sredi-tab-idle'
                         }`}
                       >
                         {opt.label}
@@ -339,95 +732,87 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Price level */}
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1.5">
-                    Буџет
-                  </label>
-                  <div className="grid grid-cols-4 gap-1 rounded-xl bg-slate-100 p-1">
+                  <label className="sredi-label block mb-1.5">{t.filterBudget}</label>
+                  <div className="sredi-tab-group grid grid-cols-4 gap-1 rounded-xl p-1">
                     {['', '€', '€€', '€€€'].map((lvl) => (
                       <button
                         key={lvl || 'all'}
                         type="button"
-                        onClick={() => setFilters((f) => ({ ...f, price_level: lvl }))}
-                        className={`rounded-lg py-1.5 text-xs font-semibold transition ${
-                          filters.price_level === lvl
-                            ? 'bg-white text-slate-900 shadow-sm'
-                            : 'text-slate-600 hover:text-slate-900'
+                        onClick={() => updateManualFilters((f) => ({ ...f, price_level: lvl }))}
+                        className={`rounded-lg py-1.5 text-xs font-medium transition ${
+                          filters.price_level === lvl ? 'sredi-tab-active' : 'sredi-tab-idle'
                         }`}
                       >
-                        {lvl || 'Сите'}
+                        {lvl || t.filterAll}
                       </button>
                     ))}
                   </div>
                 </div>
 
-                {/* Max Price */}
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1.5">
-                    Макс. цена по лице (МКД)
-                  </label>
+                  <label className="sredi-label block mb-1.5">{t.filterMaxPrice}</label>
                   <input
                     type="number"
                     min={0}
                     step={100}
-                    placeholder="пр. 1500"
+                    placeholder={t.filterMaxPricePlaceholder}
                     value={filters.max_price}
-                    onChange={(e) => setFilters((f) => ({ ...f, max_price: e.target.value }))}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                    onChange={(e) => updateManualFilters((f) => ({ ...f, max_price: e.target.value }))}
+                    className="sredi-input w-full rounded-xl px-3 py-2 sredi-mkd"
                   />
                 </div>
 
-                {/* People */}
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1.5">
-                    Број на луѓе
-                  </label>
+                  <label className="sredi-label block mb-1.5">{t.filterGuests}</label>
                   <input
                     type="number"
                     min={1}
-                    placeholder="пр. 4"
+                    placeholder={t.filterGuestsPlaceholder}
                     value={filters.people}
-                    onChange={(e) => setFilters((f) => ({ ...f, people: e.target.value }))}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                    onChange={(e) => updateManualFilters((f) => ({ ...f, people: e.target.value }))}
+                    className="sredi-input w-full rounded-xl px-3 py-2 sredi-mkd"
                   />
                 </div>
 
-                {/* Cuisine / Genre */}
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1.5">
-                    Кујна / жанр
-                  </label>
+                  <label className="sredi-label block mb-1.5">{t.filterCuisine}</label>
                   <input
                     type="text"
-                    placeholder="пр. италијанска"
+                    placeholder={t.filterCuisinePlaceholder}
                     value={filters.cuisine}
-                    onChange={(e) => setFilters((f) => ({ ...f, cuisine: e.target.value }))}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                    onChange={(e) => updateManualFilters((f) => ({ ...f, cuisine: e.target.value }))}
+                    className="sredi-input w-full rounded-xl px-3 py-2"
                   />
                 </div>
               </div>
 
-              {/* Geolocation + Haversine Distance Slider */}
-              <div className="pt-2 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div
+                className="pt-3.5 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                style={{ borderColor: 'var(--border)' }}
+              >
                 <div className="flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
                     onClick={handleRequestLocation}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                    className="sredi-btn-secondary inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs"
                   >
-                    📍 {coords ? 'Освежи моја локација' : 'Користи моја локација'}
+                    📍 {coords ? t.geoRefresh : t.geoUse}
                   </button>
                   {geoStatus && (
-                    <span className="text-xs text-slate-500">{geoStatus}</span>
+                    <span className="text-xs" style={{ color: 'var(--text-2)' }}>
+                      {geoStatus}
+                    </span>
                   )}
                 </div>
 
                 <div className="flex items-center gap-3 flex-1 sm:max-w-sm">
-                  <label className="text-xs font-medium text-slate-600 whitespace-nowrap">
-                    Растојание:
-                    <span className="ml-1 font-bold text-slate-900">
-                      {filters.max_distance_km ? `до ${filters.max_distance_km} км` : 'Сите'}
+                  <label className="text-xs font-medium whitespace-nowrap" style={{ color: 'var(--text-2)' }}>
+                    {t.distanceLabel}
+                    <span className="ml-1 font-bold sredi-mkd" style={{ color: 'var(--text)' }}>
+                      {filters.max_distance_km
+                        ? t.distanceUpTo(filters.max_distance_km)
+                        : t.filterAll}
                     </span>
                   </label>
                   <input
@@ -439,102 +824,133 @@ export default function App() {
                     value={filters.max_distance_km || 0}
                     onChange={(e) => {
                       const val = Number(e.target.value);
-                      setFilters((f) => ({
+                      updateManualFilters((f) => ({
                         ...f,
                         max_distance_km: val > 0 ? String(val) : ''
                       }));
                     }}
-                    className="w-full accent-slate-900 disabled:opacity-40"
+                    style={{ accentColor: 'var(--brass)' }}
+                    className="w-full disabled:opacity-40"
                   />
                 </div>
               </div>
             </section>
 
-            {/* Places List */}
-            <section className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-base sm:text-lg font-bold text-slate-900">
-                  Места во Скопје ({places.length})
-                </h2>
-                <span className="text-xs text-slate-500">
-                  Сите места се демо податоци
-                </span>
+            {/* Editorial Venue Gallery */}
+            <section className="space-y-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="sredi-h2">{t.placesTitle(places.length)}</h2>
+                <span className="sredi-label">{t.demoVenues}</span>
               </div>
 
               {placesError && (
-                <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">
+                <div className="rounded-2xl border border-rose-500/40 bg-rose-500/15 p-4 text-sm text-rose-400">
                   {placesError}
                 </div>
               )}
 
               {loadingPlaces ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
                   {[1, 2, 3].map((n) => (
                     <div
                       key={n}
-                      className="h-72 rounded-2xl border border-slate-200 bg-white animate-pulse"
+                      className="sredi-card h-80 rounded-2xl animate-pulse"
                     />
                   ))}
                 </div>
               ) : places.length === 0 ? (
-                <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-                  Нема места што одговараат на избраните филтри. Пробајте да ги проширите критериумите.
+                <div
+                  className="sredi-card rounded-2xl p-10 text-center text-sm flex flex-col items-center gap-3"
+                  style={{ color: 'var(--text-2)' }}
+                >
+                  <MezeMascot state="fail" size={84} />
+                  <p>{t.noPlacesFound}</p>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
                   {places.map((place) => (
                     <article
                       key={place.id}
-                      className="flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm hover:shadow-md transition"
+                      className="group sredi-card sredi-card-hover flex flex-col overflow-hidden rounded-2xl"
                     >
-                      <div className="relative">
+                      <div className="relative overflow-hidden">
                         <PlaceImage
                           src={place.image_url}
                           alt={place.name}
                           type={place.type}
+                          t={t}
                         />
-                        <div className="absolute top-2.5 left-2.5 flex flex-wrap gap-1.5">
-                          <span className="rounded-full bg-slate-900/80 px-2.5 py-0.5 text-[11px] font-semibold text-white backdrop-blur">
-                            {place.type === 'theater' ? 'Театар' : 'Храна'}
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#1A1A1A]/85 via-[#1A1A1A]/25 to-transparent"
+                        />
+                        <div className="absolute top-3 left-3 flex flex-wrap gap-1.5">
+                          <span className="rounded-full bg-[#1A1A1A]/85 border border-[#B69A70]/45 px-2.5 py-0.5 text-[11px] font-semibold text-[#F6F1E7] backdrop-blur-sm">
+                            {place.type === 'theater' ? t.badgeTheater : t.badgeFood}
                           </span>
-                          <span className="rounded-full bg-amber-400/95 px-2 py-0.5 text-[11px] font-bold text-slate-900">
-                            ДЕМО
+                          <span className="rounded-full bg-[#E9E0D2]/95 px-2 py-0.5 text-[10px] font-bold tracking-wider text-[#1A1A1A]">
+                            {t.badgeDemo}
                           </span>
                         </div>
-                        {typeof place.distance_km === 'number' && (
-                          <span className="absolute bottom-2.5 right-2.5 rounded-full bg-white/95 px-2.5 py-0.5 text-xs font-semibold text-slate-800 shadow">
-                            {place.distance_km} км
+
+                        <div className="absolute bottom-3 left-3 right-3 flex items-end justify-between gap-2">
+                          <span className="text-xs font-medium text-[#E9E0D2] truncate">
+                            {place.cuisine}
                           </span>
-                        )}
+                          {typeof place.distance_km === 'number' && (
+                            <span className="rounded-full bg-[#1A1A1A]/85 border border-[#B69A70]/50 px-2.5 py-0.5 text-xs font-semibold text-[#F6F1E7] sredi-mkd shrink-0">
+                              {place.distance_km} {t.distanceUnit}
+                            </span>
+                          )}
+                        </div>
                       </div>
 
-                      <div className="flex flex-1 flex-col justify-between p-4 space-y-3">
-                        <div className="space-y-1">
+                      <div className="flex flex-1 flex-col justify-between p-5 space-y-4">
+                        <div className="space-y-1.5">
                           <div className="flex items-start justify-between gap-2">
-                            <h3 className="text-base font-bold text-slate-900 leading-snug">
+                            <h3 className="text-lg font-semibold tracking-tight leading-snug">
                               {place.name}
                             </h3>
-                            <span className="rounded-lg bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-800 shrink-0">
+                            <span
+                              className="sredi-surface-2 rounded-lg px-2.5 py-0.5 text-xs font-bold shrink-0"
+                              style={{ color: 'var(--brass)' }}
+                            >
                               {place.price_level}
                             </span>
                           </div>
-                          <p className="text-xs font-medium text-indigo-700">
-                            {place.cuisine}
+                          <p className="text-xs leading-relaxed" style={{ color: 'var(--text-2)' }}>
+                            {place.address}
                           </p>
-                          <p className="text-xs text-slate-500">{place.address}</p>
                         </div>
 
-                        <div className="pt-2 border-t border-slate-100 space-y-3">
-                          <div className="flex items-center justify-between text-xs text-slate-600">
-                            <span>Просек: <strong>{place.avg_price} ден</strong> / лице</span>
-                            <span>Капацитет: <strong>{place.capacity}</strong></span>
+                        <div
+                          className="pt-3.5 border-t space-y-3.5"
+                          style={{ borderColor: 'var(--border)' }}
+                        >
+                          <div
+                            className="flex items-center justify-between text-xs"
+                            style={{ color: 'var(--text-2)' }}
+                          >
+                            <span>
+                              {t.avgPrice}{' '}
+                              <strong className="sredi-mkd text-sm" style={{ color: 'var(--text)' }}>
+                                {place.avg_price} {t.currency}
+                              </strong>{' '}
+                              / {t.perGuest}
+                            </span>
+                            <span>
+                              {t.capacity}{' '}
+                              <strong className="sredi-mkd text-sm" style={{ color: 'var(--text)' }}>
+                                {place.capacity}
+                              </strong>
+                            </span>
                           </div>
                           <button
                             type="button"
                             onClick={() => setSelectedPlace(place)}
-                            className="w-full rounded-xl bg-slate-900 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 transition"
+                            className="sredi-btn-primary w-full rounded-xl py-2.5"
                           >
-                            Резервирај рачно
+                            {t.bookManually}
                           </button>
                         </div>
                       </div>
@@ -549,9 +965,11 @@ export default function App() {
 
       <ReservationModal
         place={selectedPlace}
+        lang={lang}
         onClose={() => setSelectedPlace(null)}
         onSuccess={(reservation) => {
-          setManualSuccess(reservation);
+          setCreatedReservation(reservation);
+          setReservePreview(null);
           setSelectedPlace(null);
         }}
       />
