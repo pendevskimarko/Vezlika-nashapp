@@ -1,15 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { fetchPlaces, fetchReservations, updateReservationStatus } from '../api.js';
+import { TRANSLATIONS } from '../i18n.js';
 
-const STATUS_BADGES = {
-  pending: { label: 'На чекање', cls: 'bg-amber-100 text-amber-800 border-amber-200' },
-  confirmed: { label: 'Потврдена', cls: 'bg-emerald-100 text-emerald-800 border-emerald-200' },
-  rejected: { label: 'Одбиена', cls: 'bg-rose-100 text-rose-800 border-rose-200' }
-};
-
-function formatDateTime(iso) {
+function formatDateTime(iso, lang = 'mk') {
   try {
-    return new Intl.DateTimeFormat('mk-MK', {
+    return new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'mk-MK', {
       timeZone: 'Europe/Skopje',
       dateStyle: 'medium',
       timeStyle: 'short'
@@ -19,7 +14,7 @@ function formatDateTime(iso) {
   }
 }
 
-export default function PartnerPage() {
+export default function PartnerPage({ lang = 'mk' }) {
   const [reservations, setReservations] = useState([]);
   const [places, setPlaces] = useState([]);
   const [selectedPlaceId, setSelectedPlaceId] = useState('');
@@ -27,6 +22,35 @@ export default function PartnerPage() {
   const [loading, setLoading] = useState(true);
   const [updatingId, setUpdatingId] = useState('');
   const [error, setError] = useState('');
+
+  const t = TRANSLATIONS[lang] || TRANSLATIONS.mk;
+
+  const statusMeta = {
+    pending: {
+      label: t.statusPending,
+      style: {
+        backgroundColor: 'var(--surface-2)',
+        borderColor: 'var(--brass)',
+        color: 'var(--text)'
+      }
+    },
+    confirmed: {
+      label: t.statusConfirmed,
+      style: {
+        backgroundColor: 'var(--selected-bg)',
+        borderColor: 'var(--primary)',
+        color: 'var(--text)'
+      }
+    },
+    rejected: {
+      label: t.statusRejected,
+      style: {
+        backgroundColor: 'rgba(248, 113, 113, 0.14)',
+        borderColor: 'rgba(248, 113, 113, 0.5)',
+        color: 'var(--text)'
+      }
+    }
+  };
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -71,124 +95,134 @@ export default function PartnerPage() {
 
   return (
     <div className="space-y-5">
-      <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-sm">
+      <div className="sredi-card rounded-2xl p-5 sm:p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 className="text-lg sm:text-xl font-bold text-slate-900">
-              Портал за ресторани и театри
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-              Преглед на сите пристигнати резервации (без логин). Потврдете или одбијте барање.
+            <span className="sredi-label block mb-1">{t.partnerLabel}</span>
+            <h2 className="sredi-h2">{t.partnerTitle}</h2>
+            <p className="text-sm mt-1" style={{ color: 'var(--text-2)' }}>
+              {t.partnerSubtitle}
             </p>
           </div>
           <button
             type="button"
             onClick={loadData}
             disabled={loading}
-            className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 self-start sm:self-auto"
+            className="sredi-btn-secondary rounded-xl px-4 py-2 self-start sm:self-auto transition disabled:opacity-50"
           >
-            {loading ? 'Се освежува...' : 'Освежи листа'}
+            {loading ? t.partnerRefreshing : t.partnerRefresh}
           </button>
         </div>
 
-        <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">
-              Филтрирај по место
-            </label>
+            <label className="sredi-label block mb-1.5">{t.partnerFilterPlace}</label>
             <select
               value={selectedPlaceId}
               onChange={(e) => setSelectedPlaceId(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+              className="sredi-input w-full rounded-xl px-3.5 py-2.5"
             >
-              <option value="">Сите места</option>
+              <option value="">{t.partnerFilterAllPlaces}</option>
               {places.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name} ({p.type === 'theater' ? 'Театар' : 'Ресторан'})
+                  {p.name} ({p.type === 'theater' ? t.placeTypeTheater : t.placeTypeFood})
                 </option>
               ))}
             </select>
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">
-              Филтрирај по статус
-            </label>
+            <label className="sredi-label block mb-1.5">{t.partnerFilterStatus}</label>
             <select
               value={selectedStatus}
               onChange={(e) => setSelectedStatus(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+              className="sredi-input w-full rounded-xl px-3.5 py-2.5"
             >
-              <option value="">Сите статуси</option>
-              <option value="pending">На чекање</option>
-              <option value="confirmed">Потврдени</option>
-              <option value="rejected">Одбиени</option>
+              <option value="">{t.partnerFilterAllStatuses}</option>
+              <option value="pending">{t.statusPending}</option>
+              <option value="confirmed">{t.statusConfirmed}</option>
+              <option value="rejected">{t.statusRejected}</option>
             </select>
           </div>
         </div>
       </div>
 
       {error && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
+        <div
+          className="rounded-xl border p-3.5 text-sm"
+          style={{
+            backgroundColor: 'rgba(248, 113, 113, 0.12)',
+            borderColor: 'rgba(248, 113, 113, 0.45)',
+            color: 'var(--text)'
+          }}
+        >
           {error}
         </div>
       )}
 
       {loading ? (
-        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-          Се вчитуваат резервациите...
+        <div className="sredi-card rounded-2xl p-8 text-center text-sm" style={{ color: 'var(--text-2)' }}>
+          {t.partnerLoading}
         </div>
       ) : reservations.length === 0 ? (
-        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-          Нема пронајдени резервации за избраните филтри.
+        <div className="sredi-card rounded-2xl p-8 text-center text-sm" style={{ color: 'var(--text-2)' }}>
+          {t.partnerEmpty}
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3">
           {reservations.map((r) => {
-            const badge = STATUS_BADGES[r.status] || STATUS_BADGES.pending;
+            const badge = statusMeta[r.status] || statusMeta.pending;
             const isBusy = updatingId === r.id;
 
             return (
               <div
                 key={r.id}
-                className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                className="sredi-card rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
               >
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-bold text-slate-900">
-                      {r.places?.name || 'Непознато место'}
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span className="font-semibold text-base" style={{ color: 'var(--text)' }}>
+                      {r.places?.name || t.partnerUnknownPlace}
                     </span>
                     <span
-                      className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${badge.cls}`}
+                      className="rounded-full border px-2.5 py-0.5 text-xs font-semibold"
+                      style={badge.style}
                     >
                       {badge.label}
                     </span>
                   </div>
-                  <p className="text-sm text-slate-700">
-                    <strong>{r.name}</strong> · {r.phone} ·{' '}
-                    <span className="font-medium">{r.people} лица</span>
+                  <p className="text-sm" style={{ color: 'var(--text)' }}>
+                    <strong>{r.name}</strong> · <span className="sredi-mkd">{r.phone}</span> ·{' '}
+                    <span className="sredi-mkd font-medium">
+                      {r.people} {t.peopleUnit}
+                    </span>
                   </p>
-                  <p className="text-xs text-slate-500">
-                    Термин: {formatDateTime(r.date_time)}
+                  <p className="text-xs sredi-mkd" style={{ color: 'var(--text-2)' }}>
+                    {t.partnerTerm}: {formatDateTime(r.date_time, lang)}
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-2.5 shrink-0">
                   <button
                     type="button"
                     disabled={isBusy || r.status === 'confirmed'}
                     onClick={() => handleStatusChange(r.id, 'confirmed')}
-                    className="flex-1 sm:flex-none rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-40 transition"
+                    className="sredi-btn-primary flex-1 sm:flex-none rounded-xl px-4 py-2 disabled:opacity-40 transition"
                   >
-                    Потврди
+                    {t.partnerApprove}
                   </button>
                   <button
                     type="button"
                     disabled={isBusy || r.status === 'rejected'}
                     onClick={() => handleStatusChange(r.id, 'rejected')}
-                    className="flex-1 sm:flex-none rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-40 transition"
+                    className="sredi-btn flex-1 sm:flex-none rounded-xl border px-4 py-2 disabled:opacity-40 transition"
+                    style={{
+                      backgroundColor: 'rgba(139, 94, 60, 0.14)',
+                      borderColor: 'var(--accent)',
+                      color: 'var(--text)'
+                    }}
                   >
-                    Одбиј
+                    {t.partnerReject}
                   </button>
                 </div>
               </div>

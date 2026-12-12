@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { aiReserve, createReservation } from '../api.js';
+import { TRANSLATIONS } from '../i18n.js';
+import MezeMascot from './MezeMascot.jsx';
 import SpeechMicButton from './SpeechMicButton.jsx';
 
-function formatSkopjeDateTime(isoStr) {
+function formatSkopjeDateTime(isoStr, lang = 'mk') {
   try {
-    return new Intl.DateTimeFormat('mk-MK', {
+    return new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'mk-MK', {
       timeZone: 'Europe/Skopje',
       dateStyle: 'medium',
       timeStyle: 'short'
@@ -14,7 +16,7 @@ function formatSkopjeDateTime(isoStr) {
   }
 }
 
-export default function AiReserveBox({ onReservationCreated }) {
+export default function AiReserveBox({ lang = 'mk', onReservationCreated }) {
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -23,6 +25,9 @@ export default function AiReserveBox({ onReservationCreated }) {
   const [preview, setPreview] = useState(null);
   const [saving, setSaving] = useState(false);
   const [createdInfo, setCreatedInfo] = useState(null);
+
+  const t = TRANSLATIONS[lang] || TRANSLATIONS.mk;
+  const mascotState = error ? 'fail' : createdInfo || preview ? 'win' : 'waving';
 
   const handleAnalyze = async (e) => {
     e.preventDefault();
@@ -36,7 +41,7 @@ export default function AiReserveBox({ onReservationCreated }) {
       const res = await aiReserve(input.trim(), draft);
       if (res.status === 'needs_info') {
         setDraft(res.draft || null);
-        setQuestion(res.question || 'Ве молам дополнете ги податоците што недостигаат.');
+        setQuestion(res.question || t.aiReserveMissingFallback);
         setPreview(null);
         setInput('');
       } else if (res.status === 'ready' && res.reservation_preview) {
@@ -86,112 +91,138 @@ export default function AiReserveBox({ onReservationCreated }) {
   };
 
   return (
-    <section className="rounded-2xl border border-indigo-200 bg-gradient-to-br from-indigo-50/80 to-white p-4 sm:p-5 shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-        <div>
-          <h2 className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
-            <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-indigo-600 text-xs font-bold text-white">
-              AI
-            </span>
-            Брза AI резервација
-          </h2>
-          <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-            Пример: „резервирај за 3 во Стара Куќа утре во 20ч на име Марко, 070123456“
-          </p>
+    <section className="sredi-card rounded-2xl p-5 sm:p-6 space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex items-start gap-3.5">
+          <MezeMascot state={mascotState} size={56} />
+          <div>
+            <span className="sredi-label block mb-1">{t.aiReserveLabel}</span>
+            <h2 className="sredi-h2">{t.aiReserveTitle}</h2>
+            <p className="text-sm mt-1" style={{ color: 'var(--text-2)' }}>
+              {t.aiReserveExample}
+            </p>
+          </div>
         </div>
+
         {(draft || preview || createdInfo) && (
           <button
             type="button"
             onClick={handleReset}
-            className="text-xs font-medium text-slate-500 hover:text-slate-800 underline"
+            className="text-xs font-medium underline underline-offset-4 transition"
+            style={{ color: 'var(--brass)' }}
           >
-            Нова AI резервација
+            {t.aiReserveReset}
           </button>
         )}
       </div>
 
-      {/* Confirmation Screen BEFORE saving */}
+      {/* Fiskalna Receipt Card Preview BEFORE saving (always #E9E0D2 paper & #1A1A1A text) */}
       {preview ? (
-        <div className="rounded-xl border border-emerald-200 bg-white p-4 shadow-sm space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm sm:text-base font-bold text-emerald-900">
-              Потврдете ги деталите пред зачувување
-            </h3>
-            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800">
-              Ќе се зачува како: На чекање
+        <div className="sredi-fiskalna rounded-xl p-4 sm:p-5 space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 sredi-fiskalna-divider border-t-0 border-b border-dashed border-[#8B5E3C]/45">
+            <div>
+              <span className="text-[12px] font-medium tracking-[0.12em] uppercase text-[#8B5E3C] block">
+                {t.fiskalnaTitle}
+              </span>
+              <span className="text-base font-semibold text-[#1A1A1A]">
+                SREDI · {preview.place_name}
+              </span>
+            </div>
+            <span className="rounded-full border border-[#B69A70] bg-[#FFFCF6]/70 px-3 py-0.5 text-xs font-semibold text-[#1A1A1A]">
+              {t.fiskalnaStatusWillBe}
             </span>
           </div>
 
-          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-sm bg-slate-50 rounded-lg p-3">
+          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
             <div>
-              <dt className="text-xs text-slate-500">Место</dt>
-              <dd className="font-semibold text-slate-900">{preview.place_name}</dd>
+              <dt className="text-[11px] font-medium tracking-[0.12em] uppercase text-[#746D63]">
+                {t.fieldPlace}
+              </dt>
+              <dd className="font-semibold text-[#1A1A1A] mt-0.5">{preview.place_name}</dd>
             </div>
             <div>
-              <dt className="text-xs text-slate-500">Датум и време</dt>
-              <dd className="font-semibold text-slate-900">{formatSkopjeDateTime(preview.date_time)}</dd>
+              <dt className="text-[11px] font-medium tracking-[0.12em] uppercase text-[#746D63]">
+                {t.fieldDate}
+              </dt>
+              <dd className="sredi-mkd font-semibold text-[#1A1A1A] mt-0.5">
+                {formatSkopjeDateTime(preview.date_time, lang)}
+              </dd>
             </div>
             <div>
-              <dt className="text-xs text-slate-500">Број на луѓе</dt>
-              <dd className="font-semibold text-slate-900">{preview.people} лица</dd>
+              <dt className="text-[11px] font-medium tracking-[0.12em] uppercase text-[#746D63]">
+                {t.fieldPeople}
+              </dt>
+              <dd className="sredi-mkd font-semibold text-[#1A1A1A] mt-0.5">
+                {preview.people} {t.peopleUnit}
+              </dd>
             </div>
             <div>
-              <dt className="text-xs text-slate-500">Име и телефон</dt>
-              <dd className="font-semibold text-slate-900">
+              <dt className="text-[11px] font-medium tracking-[0.12em] uppercase text-[#746D63]">
+                {t.fieldGuest}
+              </dt>
+              <dd className="sredi-mkd font-semibold text-[#1A1A1A] mt-0.5">
                 {preview.name} · {preview.phone}
               </dd>
             </div>
           </dl>
 
-          <div className="flex flex-col sm:flex-row gap-2 pt-1">
+          <div className="flex flex-col sm:flex-row gap-2.5 pt-3 sredi-fiskalna-divider">
             <button
               type="button"
               onClick={handleConfirmSave}
               disabled={saving}
-              className="flex-1 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 transition"
+              className="sredi-btn-primary flex-1 rounded-xl px-4 py-2.5 transition disabled:opacity-60"
             >
-              {saving ? 'Се зачувува...' : 'Потврди и испрати резервација'}
+              {saving ? t.fiskalnaSavingBtn : t.fiskalnaConfirmBtn}
             </button>
             <button
               type="button"
               onClick={handleReset}
               disabled={saving}
-              className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
+              className="rounded-xl border border-[#514A40]/45 bg-[#FFFCF6]/80 px-4 py-2.5 text-[15px] font-medium text-[#1A1A1A] hover:bg-[#FFFCF6] transition"
             >
-              Откажи
+              {t.fiskalnaCancelBtn}
             </button>
           </div>
         </div>
       ) : (
         <form onSubmit={handleAnalyze} className="space-y-3">
           {question && (
-            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 space-y-2">
-              <p className="font-medium">{question}</p>
+            <div
+              className="rounded-xl p-3.5 text-sm space-y-2"
+              style={{
+                backgroundColor: 'var(--surface-2)',
+                border: '1px solid var(--brass)'
+              }}
+            >
+              <p className="font-medium" style={{ color: 'var(--text)' }}>
+                {question}
+              </p>
               {draft && (
                 <div className="flex flex-wrap gap-1.5 text-xs">
                   {draft.place_name && (
-                    <span className="rounded-md bg-white px-2 py-0.5 border border-amber-200">
-                      Место: <strong>{draft.place_name}</strong>
+                    <span className="sredi-card rounded-md px-2.5 py-1">
+                      {t.fieldName === 'Name' ? 'Place' : 'Место'}: <strong>{draft.place_name}</strong>
                     </span>
                   )}
                   {draft.people && (
-                    <span className="rounded-md bg-white px-2 py-0.5 border border-amber-200">
-                      Луѓе: <strong>{draft.people}</strong>
+                    <span className="sredi-card rounded-md px-2.5 py-1 sredi-mkd">
+                      {t.fieldName === 'Name' ? 'Guests' : 'Луѓе'}: <strong>{draft.people}</strong>
                     </span>
                   )}
                   {draft.date_time && (
-                    <span className="rounded-md bg-white px-2 py-0.5 border border-amber-200">
-                      Термин: <strong>{formatSkopjeDateTime(draft.date_time)}</strong>
+                    <span className="sredi-card rounded-md px-2.5 py-1 sredi-mkd">
+                      {t.partnerTerm}: <strong>{formatSkopjeDateTime(draft.date_time, lang)}</strong>
                     </span>
                   )}
                   {draft.name && (
-                    <span className="rounded-md bg-white px-2 py-0.5 border border-amber-200">
-                      Име: <strong>{draft.name}</strong>
+                    <span className="sredi-card rounded-md px-2.5 py-1">
+                      {t.fieldName}: <strong>{draft.name}</strong>
                     </span>
                   )}
                   {draft.phone && (
-                    <span className="rounded-md bg-white px-2 py-0.5 border border-amber-200">
-                      Тел: <strong>{draft.phone}</strong>
+                    <span className="sredi-card rounded-md px-2.5 py-1 sredi-mkd">
+                      {t.fieldPhone}: <strong>{draft.phone}</strong>
                     </span>
                   )}
                 </div>
@@ -199,47 +230,63 @@ export default function AiReserveBox({ onReservationCreated }) {
             </div>
           )}
 
-          <div className="flex flex-col sm:flex-row gap-2">
+          <div className="flex flex-col sm:flex-row gap-2.5">
             <div className="flex flex-1 gap-2">
               <input
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder={
-                  question
-                    ? 'Дополнете го одговорот овде (пр. 070123456)...'
-                    : 'Напишете резервација со свои зборови...'
-                }
-                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+                placeholder={question ? t.aiReserveFollowupPlaceholder : t.aiReservePlaceholder}
+                className="sredi-input w-full rounded-xl px-3.5 py-2.5 transition"
               />
               <SpeechMicButton
                 onTranscript={(text) => setInput(text)}
                 onError={(msg) => setError(msg)}
                 disabled={loading}
+                lang={lang}
               />
             </div>
             <button
               type="submit"
               disabled={loading || !input.trim()}
-              className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 transition shrink-0"
+              className="sredi-btn-primary rounded-xl px-5 py-2.5 transition shrink-0 disabled:opacity-50"
             >
-              {loading ? 'Се обработува...' : question ? 'Испрати одговор' : 'Подготви со AI'}
+              {loading
+                ? t.aiReserveLoading
+                : question
+                ? t.aiReserveAnswerBtn
+                : t.aiReserveSubmit}
             </button>
           </div>
         </form>
       )}
 
       {error && (
-        <p className="mt-2.5 rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-xs sm:text-sm text-rose-700">
+        <p
+          className="rounded-xl px-3.5 py-2.5 text-sm border"
+          style={{
+            backgroundColor: 'rgba(248, 113, 113, 0.12)',
+            borderColor: 'rgba(248, 113, 113, 0.45)',
+            color: 'var(--text)'
+          }}
+        >
           {error}
         </p>
       )}
 
       {createdInfo && (
-        <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
-          <strong>Резервацијата е примена!</strong> Место: {createdInfo.places?.name || '—'}, статус:{' '}
-          <span className="font-semibold">На чекање (pending)</span>. Ресторанот/театарот може да ја
-          потврди во делот „За места (Партнери)“.
+        <div className="sredi-fiskalna rounded-xl p-4 text-sm space-y-1">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium tracking-[0.12em] uppercase text-[#8B5E3C]">
+              {t.fiskalnaCreatedTitle}
+            </span>
+            <span className="sredi-mkd text-xs font-medium text-[#746D63]">
+              {t.fiskalnaReceiptNo}: #{String(createdInfo.id || '').slice(0, 8).toUpperCase()}
+            </span>
+          </div>
+          <p className="font-semibold text-[#1A1A1A]">
+            {createdInfo.places?.name || '—'} · {t.fiskalnaCreatedMsg}
+          </p>
         </div>
       )}
     </section>
