@@ -27,16 +27,25 @@ function getSkopjeDateContext() {
   };
 }
 
-async function callChatCompletion(systemPrompt, userMessage) {
-  const baseUrl = process.env.LLM_BASE_URL?.trim()?.replace(/\/+$/, '');
+function getLlmConfig() {
+  let baseUrl = process.env.LLM_BASE_URL?.trim()?.replace(/\/+$/, '');
   const apiKey = process.env.LLM_API_KEY?.trim();
-  const model = process.env.LLM_MODEL?.trim() || 'qwen4-2';
+  const model = process.env.LLM_MODEL?.trim() || 'qwen4-1';
 
   if (!baseUrl || !apiKey) {
     throw new Error('LLM_BASE_URL или LLM_API_KEY не се конфигурирани во backend/.env');
   }
 
-  const response = await fetch(`${baseUrl}/chat/completions`, {
+  baseUrl = baseUrl.replace(/\/chat\/completions$/i, '');
+  if (!/\/v\d+$/i.test(baseUrl)) {
+    baseUrl = `${baseUrl}/v1`;
+  }
+
+  return { baseUrl, apiKey, model };
+}
+
+async function sendChatRequest(baseUrl, apiKey, model, systemPrompt, userMessage) {
+  return fetch(`${baseUrl}/chat/completions`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -45,12 +54,24 @@ async function callChatCompletion(systemPrompt, userMessage) {
     body: JSON.stringify({
       model,
       temperature: 0.1,
+      chat_template_kwargs: { enable_thinking: false },
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userMessage }
       ]
     })
   });
+}
+
+async function callChatCompletion(systemPrompt, userMessage) {
+  const { baseUrl, apiKey, model } = getLlmConfig();
+
+  let response = await sendChatRequest(baseUrl, apiKey, model, systemPrompt, userMessage);
+
+  // Fallback to qwen4-1 if configured model name isn't found on gateway
+  if (!response.ok && model !== 'qwen4-1' && (response.status === 400 || response.status === 404)) {
+    response = await sendChatRequest(baseUrl, apiKey, 'qwen4-1', systemPrompt, userMessage);
+  }
 
   if (!response.ok) {
     const errText = await response.text().catch(() => '');
@@ -60,6 +81,32 @@ async function callChatCompletion(systemPrompt, userMessage) {
   const data = await response.json();
   const content = data?.choices?.[0]?.message?.content;
   return parseLlmJson(content);
+}
+
+/**
+ * Transcribe Macedonian audio using Vezilka Whisper (/audio/transcriptions).
+ */
+export async function transcribeAudioWithWhisper(buffer, mimeType = 'audio/webm', filename = 'speech.webm') {
+  const { baseUrl, apiKey } = getLlmConfig();
+  const form = new FormData();
+  form.append('model', 'whisper');
+  form.append('file', new Blob([buffer], { type: mimeType }), filename);
+
+  const response = await fetch(`${baseUrl}/audio/transcriptions`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`
+    },
+    body: form
+  });
+
+  if (!response.ok) {
+    const errText = await response.text().catch(() => '');
+    throw new Error(`Whisper грешка (${response.status}): ${errText.slice(0, 200)}`);
+  }
+
+  const data = await response.json();
+  return data?.text?.trim() || '';
 }
 
 /**

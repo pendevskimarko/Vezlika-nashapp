@@ -71,6 +71,8 @@ export function parseLlmJson(rawText) {
   }
 
   let cleaned = rawText.trim();
+  // Remove Qwen thinking blocks if present
+  cleaned = cleaned.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
   cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
 
   // Fallback: extract first JSON object if extra text surrounded it

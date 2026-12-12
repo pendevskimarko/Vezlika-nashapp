@@ -65,3 +65,10 @@ export function updateReservationStatus(id, status) {
     body: JSON.stringify({ status })
   });
 }
+
+export function transcribeAudio(audioBase64, mimeType) {
+  return request('/api/ai/transcribe', {
+    method: 'POST',
+    body: JSON.stringify({ audioBase64, mimeType })
+  });
+}

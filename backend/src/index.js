@@ -3,13 +3,13 @@ import express from 'express';
 import cors from 'cors';
 import { getSupabase } from './supabase.js';
 import { filterPlaces, findMatchingPlace, normalizePlaceType } from './utils.js';
-import { parseReserveQueryWithLlm, parseSearchQueryWithLlm } from './llm.js';
+import { parseReserveQueryWithLlm, parseSearchQueryWithLlm, transcribeAudioWithWhisper } from './llm.js';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
 
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '10mb' }));
 
 async function fetchAllPlaces() {
   const supabase = getSupabase();
@@ -320,6 +320,23 @@ app.post('/api/ai/reserve', async (req, res) => {
       phone: String(merged.phone).trim()
     }
   });
+});
+
+// 8. Whisper Speech-to-Text fallback (for browsers without Web Speech API)
+app.post('/api/ai/transcribe', async (req, res) => {
+  try {
+    const { audioBase64, mimeType } = req.body || {};
+    if (!audioBase64) {
+      return res.status(400).json({ error: 'Недостасува аудио запис.' });
+    }
+    const buffer = Buffer.from(audioBase64, 'base64');
+    const ext = mimeType?.includes('mp4') ? 'm4a' : mimeType?.includes('ogg') ? 'ogg' : 'webm';
+    const text = await transcribeAudioWithWhisper(buffer, mimeType || 'audio/webm', `speech.${ext}`);
+    res.json({ text });
+  } catch (err) {
+    console.error('POST /api/ai/transcribe error:', err);
+    res.status(502).json({ error: err.message || 'Грешка при препознавање на говор.' });
+  }
 });
 
 app.listen(PORT, () => {
